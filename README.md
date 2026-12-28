@@ -2,13 +2,15 @@
 
 **Nihime** (にひめ) is an open-source word processor for Ichitaro documents. Open, edit and save JTD files on your desktop or in a browser. Your documents stay on your device. No account or upload is required.
 
-[Open Nihime in your browser](https://openjtd.github.io/nihime/) · [Get started](#get-started) · [Supported formats](#supported-formats) · [Editing guide](docs/editing.md) · [Build and test](docs/build.md)
+[Download Nihime](https://github.com/OpenJTD/nihime/releases/latest) · [Open Nihime in your browser](https://openjtd.github.io/nihime/) · [Get started](#get-started) · [Supported formats](#supported-formats) · [Editing guide](docs/editing.md) · [Build and test](docs/build.md)
 
 ![Nihime showing the opening senryu in vertical Japanese text](docs/editor.png)
 
 ## Get started
 
-With a current stable Rust toolchain, run this command from the repository root.
+[Download a desktop package](https://github.com/OpenJTD/nihime/releases/latest) for macOS (Apple silicon), Windows (x64) or Linux (x86-64). Extract the archive before launching Nihime. The macOS build is ad hoc signed and has no Apple notarization. The Windows build is unsigned.
+
+To build from source, run this command from the repository root with a current stable Rust toolchain.
 
 ```sh
 cargo run --locked --release

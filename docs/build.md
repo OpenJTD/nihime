@@ -1,6 +1,6 @@
 # Building and testing Nihime
 
-Run these commands from the repository root. For document handling, see the [editing guide](editing.md).
+Run these commands from the repository root. Packaging requires Python 3.9 or later to collect third-party notices. For document handling, see the [editing guide](editing.md).
 
 ## Run from source
 
@@ -48,7 +48,7 @@ Set `WASM_BINDGEN` to use an existing matching CLI. Serve `dist/web` as a static
 
 ### Linux and Windows
 
-Build on the target OS. `./scripts/build-linux.sh` stages a portable tarball with desktop, MIME and icon files. The desktop entry expects `nihime` in PATH. `.\scripts\build-windows.ps1` creates a ZIP. In the extracted Windows folder, `.\FileTypes.ps1 Add` and `.\FileTypes.ps1 Remove` opt into or remove the current user's Open With entry. These scripts do not change the default application. The Linux and Windows packages still need testing on their respective systems.
+Build on the target OS. `./scripts/build-linux.sh` stages a portable tarball with desktop, MIME and icon files. The desktop entry expects `nihime` in PATH. `.\scripts\build-windows.ps1` creates a ZIP. In the extracted Windows folder, `.\FileTypes.ps1 Add` and `.\FileTypes.ps1 Remove` opt into or remove the current user's Open With entry. These scripts do not change the default application. The [desktop workflow](../.github/workflows/desktop.yml) builds and checks the archives on Windows and Linux. Run it manually on the release commit before tagging.
 
 ## Tests
 

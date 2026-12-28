@@ -15,5 +15,5 @@ mkdir -p dist/web
 "$bindgen" --target web --no-typescript --remove-name-section --out-name editor --out-dir dist/web \
     "$target_dir/wasm32-unknown-unknown/release/nihime.wasm"
 cp web/index.html web/bridge.js LICENSE assets/*OFL.txt assets/mark.svg dist/web/
-python3 scripts/web-notices.py > dist/web/THIRD_PARTY_NOTICES.txt
+python3 scripts/notices.py wasm32-unknown-unknown > dist/web/THIRD_PARTY_NOTICES.txt
 echo "Built dist/web"

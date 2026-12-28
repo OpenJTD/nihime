@@ -15,6 +15,7 @@ install -m 644 "packaging/linux/$name.desktop" "$work/share/applications/"
 install -m 644 "packaging/linux/$name.xml" "$work/share/mime/packages/"
 install -m 644 assets/mark.svg "$work/share/icons/hicolor/scalable/apps/$name.svg"
 install -m 644 LICENSE assets/*OFL.txt "$work/share/doc/nihime/"
+python3 scripts/notices.py "$(rustc -vV | sed -n 's/^host: //p')" > "$work/share/doc/nihime/THIRD_PARTY_NOTICES.txt"
 if command -v desktop-file-validate >/dev/null; then
     desktop-file-validate "$work/share/applications/$name.desktop"
 fi

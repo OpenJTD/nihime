@@ -11,6 +11,7 @@ app="$scratch/Nihime.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp -X macos/Info.plist "$app/Contents/"
 cp -X assets/AppIcon.icns LICENSE assets/*OFL.txt "$app/Contents/Resources/"
+python3 scripts/notices.py "$(rustc -vV | sed -n 's/^host: //p')" > "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 for strings in macos/*.lproj/InfoPlist.strings; do
     locale_dir=$(basename "$(dirname "$strings")")
     mkdir -p "$app/Contents/Resources/$locale_dir"

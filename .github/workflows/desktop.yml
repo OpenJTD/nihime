@@ -1,0 +1,72 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and launch the Linux archive under Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils libxkbcommon-x11-0
+          ./scripts/build-linux.sh
+          mkdir check
+          tar -xzf dist/Nihime-Linux-x86_64.tar.gz -C check
+          cmp LICENSE check/share/doc/nihime/LICENSE
+          test -s check/share/doc/nihime/THIRD_PARTY_NOTICES.txt
+          xvfb-run -a bash -eu -c '
+            check/bin/nihime &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in {1..30}; do
+              kill -0 "$pid"
+              if xwininfo -root -tree | grep -q Nihime; then exit 0; fi
+              sleep 1
+            done
+            exit 1
+          '
+      - name: Build and launch the Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/build-windows.ps1
+          Expand-Archive dist/Nihime-Windows-AMD64.zip check
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash check/LICENSE).Hash) { throw "License mismatch" }
+          if (!(Get-Item check/THIRD_PARTY_NOTICES.txt).Length) { throw "No notices" }
+          $app = Start-Process ./check/Nihime.exe -PassThru
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Nihime exited early" }
+              if ($app.MainWindowHandle -ne 0) { break }
+            }
+            if ($app.MainWindowHandle -eq 0) { throw "No Nihime window" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nihime-${{ runner.os }}
+          path: |
+            dist/Nihime-*.zip
+            dist/Nihime-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
