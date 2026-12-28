@@ -1,0 +1,53 @@
+[package]
+name = "nihime"
+version = "0.1.0-dev"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+members = ["macos/host", "macos/quicklook"]
+default-members = ["."]
+resolver = "3"
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "thread-pool", "advanced-shaping", "advanced", "image-without-codecs", "x11", "wayland"] }
+rjtd-model = { git = "https://github.com/OpenJTD/rjtd.git", rev = "9274a2510a181bd03ca508037185da7e49258e66" }
+rjtd-core = { git = "https://github.com/OpenJTD/rjtd.git", rev = "9274a2510a181bd03ca508037185da7e49258e66" }
+rjtd-export = { git = "https://github.com/OpenJTD/rjtd.git", rev = "9274a2510a181bd03ca508037185da7e49258e66" }
+resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pdf-writer = "0.12"
+svg2pdf = { version = "0.13", default-features = false, features = ["text", "image"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ttf-parser = "0.25"
+unicode-segmentation = "1"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.41"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = "0.16"
+sys-locale = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+openjtd-host = { path = "macos/host" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.131"
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = "thin"
+
+# Speed up CPU rasterization on Retina displays while keeping app code debuggable.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.iced_tiny_skia]
+opt-level = 2
+
+[lints.rust]
+unsafe_code = "forbid"

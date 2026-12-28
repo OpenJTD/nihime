@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-openjtd-document">
+    <comment>Ichitaro document</comment>
+    <comment xml:lang="ko">일태랑 문서</comment>
+    <comment xml:lang="ja">一太郎文書</comment>
+    <glob pattern="*.jtd"/>
+    <glob pattern="*.jtt"/>
+    <glob pattern="*.jttc"/>
+    <icon name="org.openjtd.viewer"/>
+  </mime-type>
+</mime-info>

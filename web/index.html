@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1958bd">
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <title>Nihime</title>
+  <style>
+    html, body, canvas, #iced { width:100%; height:100%; margin:0; overflow:hidden; display:block }
+    body { background:#dedfe1; color:#21252c; font:15px system-ui,sans-serif }
+    #iced { display:grid; place-items:center }
+    canvas { outline:0; touch-action:none }
+    [hidden] { display:none!important }
+    /* The OS composition target follows the paper caret. Rust paints the page. */
+    #body {
+      position:fixed; border:0; padding:0; margin:0; resize:none; outline:none; left:0; top:0;
+      min-height:16px; height:20px; width:3px; font:17px/1.1 system-ui,sans-serif;
+      background:transparent; opacity:0; pointer-events:none; white-space:pre; overflow:hidden;
+    }
+    #preedit {
+      pointer-events:none; position:fixed; padding:1px 3px; color:#21252c; background:white;
+      border-bottom:2px solid #1958bd; white-space:pre; max-width:90vw; overflow:hidden;
+    }
+    .field {
+      position:fixed; height:34px; border:1px solid #aeb3bb; border-radius:3px;
+      box-sizing:border-box; background:white; color:#21252c; padding:5px 8px; font:14px system-ui,sans-serif;
+    }
+    .field.dark { background:#27292e; color:white; border-color:#747983; color-scheme:dark }
+    .field:focus { outline:2px solid #1958bd; outline-offset:-2px }
+    .field { caret-color:#1958bd }
+    .field.dark { caret-color:#bdd7ff }
+    .field.dark:focus { outline-color:#bdd7ff }
+    .field::selection { background:#c8dcfa; color:#21252c }
+    .print { position:fixed; right:100%; bottom:100%; border:0; width:2px; height:2px }
+    @media(prefers-color-scheme: dark){ body { background:#191b1f;color:white } }
+  </style>
+</head>
+<body>
+  <div id="iced" role="status">Nihime…</div>
+  <textarea id="body" aria-label="Document" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" hidden></textarea>
+  <div id="preedit" hidden></div>
+  <input hidden type="file" id="font-file" accept=".ttf,.otf">
+  <input hidden type="file" id="file" accept=".jtd,.jtt,.jttc,.txt,.odt">
+  <input hidden class="field" id="find" type="search" autocomplete="off" spellcheck="false">
+  <input hidden class="field" id="replace" type="text" autocomplete="off" spellcheck="false">
+  <input hidden class="field" id="number" type="text" inputmode="numeric" autocomplete="off">
+  <input hidden class="field" id="header" type="text" autocomplete="off">
+  <input hidden class="field" id="footer" type="text" autocomplete="off">
+  <input hidden class="field" id="even-header" type="text" autocomplete="off">
+  <input hidden class="field" id="even-footer" type="text" autocomplete="off">
+  <input hidden class="field" id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false">
+  <input hidden class="field" id="note" type="text" autocomplete="off" spellcheck="false">
+  <input hidden class="field" id="reading" type="text" autocomplete="off" spellcheck="false">
+  <script type="module" src="./bridge.js"></script>
+</body>
+</html>

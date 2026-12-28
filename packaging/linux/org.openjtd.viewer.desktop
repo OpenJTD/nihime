@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Nihime
+Name[ko]=니히메
+Name[ja]=二姫
+GenericName=Document editor
+GenericName[ko]=문서 편집기
+GenericName[ja]=文書エディター
+Comment=Open Ichitaro documents and edit local drafts
+Comment[ko]=일태랑 문서를 열고 내 컴퓨터에서 편집합니다
+Comment[ja]=一太郎文書を開き、ローカルで原稿を編集します
+Icon=org.openjtd.viewer
+TryExec=nihime
+Exec=nihime %F
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/x-openjtd-document;application/vnd.oasis.opendocument.text;text/plain;
