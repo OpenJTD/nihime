@@ -41,6 +41,16 @@ jobs:
             done
             exit 1
           '
+      - name: Cache Windows build inputs
+        if: runner.os == 'Windows'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: windows-release-${{ hashFiles('Cargo.lock') }}
+          save-always: true
       - name: Build and launch the Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
@@ -49,12 +59,16 @@ jobs:
           Expand-Archive dist/Nihime-Windows-AMD64.zip check
           if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash check/LICENSE).Hash) { throw "License mismatch" }
           if (!(Get-Item check/THIRD_PARTY_NOTICES.txt).Length) { throw "No notices" }
-          $app = Start-Process ./check/Nihime.exe -PassThru
+          $env:RUST_BACKTRACE = "1"
+          $app = Start-Process ./check/Nihime.exe -PassThru -RedirectStandardError "$env:RUNNER_TEMP/nihime.err" -RedirectStandardOutput "$env:RUNNER_TEMP/nihime.out"
           try {
             for ($i = 0; $i -lt 30; $i++) {
               Start-Sleep -Seconds 1
               $app.Refresh()
-              if ($app.HasExited) { throw "Nihime exited early" }
+              if ($app.HasExited) {
+                Get-Content "$env:RUNNER_TEMP/nihime.err","$env:RUNNER_TEMP/nihime.out" -Tail 60
+                throw ("Nihime exited early (0x{0:X8})" -f $app.ExitCode)
+              }
               if ($app.MainWindowHandle -ne 0) { break }
             }
             if ($app.MainWindowHandle -eq 0) { throw "No Nihime window" }
