@@ -138,7 +138,7 @@ impl Source<'_> {
     /// Print independently of the browser's PDF plug-in. Convert text to
     /// outlines once and isolate each page in a non-interactive image.
     pub fn print_html(self) -> Result<String> {
-        if !(1..=1024).contains(&self.count()) {
+        if !crate::layout::pages_fit(self.count()) {
             return Err(Problem::TooComplex);
         }
         let mut out = String::from(
@@ -165,7 +165,7 @@ impl Source<'_> {
     pub fn pdf(self) -> Result<Vec<u8>> {
         use pdf_writer::{Content, Name, Pdf, Rect, Ref};
         use std::collections::BTreeMap;
-        if !(1..=1024).contains(&self.count()) {
+        if !crate::layout::pages_fit(self.count()) {
             return Err(Problem::Pdf);
         }
         let mut pdf = Pdf::new();
@@ -379,6 +379,7 @@ fn sheet_svg(
                 row.inline,
                 (row.text.chars().count() as f32 * 12.).min(width),
                 12.,
+                LABEL_COLOR,
             );
         } else {
             running(&mut out, &row.text, row.inline, row.block + 12., width);
@@ -426,8 +427,10 @@ fn sheet_svg(
     Ok(out)
 }
 
+const LABEL_COLOR: u32 = 0x455756;
+
 fn running(out: &mut String, label: &str, x: f32, y: f32, available: f32) {
-    fitted_label(out, label, x, y, available, None)
+    fitted_label(out, label, x, y, available, None, LABEL_COLOR)
 }
 fn fitted_label(
     out: &mut String,
@@ -436,6 +439,7 @@ fn fitted_label(
     y: f32,
     available: f32,
     reading_size: Option<f32>,
+    color: u32,
 ) {
     if label.is_empty() {
         return;
@@ -452,7 +456,7 @@ fn fitted_label(
     };
     write!(
         out,
-        r##"<text x="{x}" y="{y}" xml:space="preserve" font-size="{em}" fill="#455756">"##
+        r##"<text x="{x}" y="{y}" xml:space="preserve" font-size="{em}" fill="#{color:06x}">"##
     )
     .unwrap();
     let mut last = None;
@@ -529,6 +533,7 @@ fn write_line(
             .iter()
             .map(|s| pixels(book.style(s.byte)))
             .fold(0.0f32, f32::max);
+        let color = book.ruby_color(ruby);
         let offset = if ruby.below {
             em * 0.78
         } else {
@@ -542,6 +547,7 @@ fn write_line(
                 x,
                 width,
                 em * 0.48,
+                color,
             );
         } else {
             fitted_label(
@@ -551,6 +557,7 @@ fn write_line(
                 line.center() + offset + em * 0.16,
                 width,
                 Some(em * 0.48),
+                color,
             );
         }
     }
@@ -738,6 +745,28 @@ pub fn window_icon() -> iced::window::Icon {
 mod tests {
     use super::*;
     use crate::{book::*, document::DocumentFile, draft::Draft, structure::TableEdit};
+
+    #[test]
+    fn ruby_tracks_the_base_ink_in_both_directions() {
+        let mut book = Book::new("東京");
+        book.ruby.push(Ruby {
+            base: 0..6,
+            reading: "とうきょう".into(),
+            below: false,
+        });
+        for vertical in [false, true] {
+            book.setup.vertical = vertical;
+            for ink in [0xa52243, 0] {
+                book.format(0..6, Format::Ink(ink)).unwrap();
+                let layout = Layout::new(&book).unwrap();
+                for printing in [false, true] {
+                    let svg = sheet_svg(&book, &layout, 0, printing, false).unwrap();
+                    let label = svg.split("<text ").find(|s| s.contains('と')).unwrap();
+                    assert!(label.contains(&format!("fill=\"#{ink:06x}\"")));
+                }
+            }
+        }
+    }
 
     fn ink(page: &Page) {
         let Handle::Rgba { pixels, .. } = &page.handle else {

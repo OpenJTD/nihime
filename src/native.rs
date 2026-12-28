@@ -26,6 +26,7 @@ pub async fn open(lang: Language, picture: bool) -> Result<Option<Loaded>> {
     } else {
         dialog
             .set_title(lang.t("문서 열기", "Open document", "文書を開く"))
+            .add_filter("一太郎 (.jtd)", &["jtd"])
             .add_filter(
                 "JTD, JTT, JTTC, ODT, TXT",
                 &["jtd", "jtt", "jttc", "odt", "txt"],

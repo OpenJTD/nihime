@@ -234,10 +234,40 @@ pub struct Picture {
     pub height: u32,
     pub display_width: u32,
 }
+// Account for each placement, including repeated references to compressed
+// assets. Bound the working raster before decoding any pixel data.
+#[derive(Default)]
+pub(crate) struct ImageBudget {
+    encoded: usize,
+    rgba: u64,
+}
+impl ImageBudget {
+    pub(crate) fn remaining(&self) -> usize {
+        document::MAX_FILE - self.encoded
+    }
+    fn charge(&mut self, bytes: usize, width: u32, height: u32) -> Result<()> {
+        let raster = (u64::from(width) * u64::from(height)).saturating_mul(4);
+        if raster == 0 || raster > 256 * 1024 * 1024 {
+            return Err(Problem::Image);
+        }
+        if bytes > self.remaining() || self.rgba + raster > 512 * 1024 * 1024 {
+            return Err(Problem::TooComplex);
+        }
+        self.encoded += bytes;
+        self.rgba += raster;
+        Ok(())
+    }
+}
 impl Picture {
     pub fn parse(data: Arc<[u8]>) -> Result<Arc<Self>> {
+        Self::parse_with_budget(data, &mut ImageBudget::default())
+    }
+    pub(crate) fn parse_with_budget(
+        data: Arc<[u8]>,
+        budget: &mut ImageBudget,
+    ) -> Result<Arc<Self>> {
         use image::{ImageFormat, ImageReader};
-        if data.len() > 8 * 1024 * 1024 {
+        if data.len() > budget.remaining() {
             return Err(Problem::Image);
         }
         let ty = image::guess_format(&data).map_err(|_| Problem::Image)?;
@@ -247,14 +277,7 @@ impl Picture {
         let (width, height) = ImageReader::with_format(std::io::Cursor::new(&*data), ty)
             .into_dimensions()
             .map_err(|_| Problem::Image)?;
-        if width == 0
-            || height == 0
-            || width > 12000
-            || height > 12000
-            || width.saturating_mul(height) > 16_000_000
-        {
-            return Err(Problem::Image);
-        }
+        budget.charge(data.len(), width, height)?;
         // Dimensions alone also accept truncated streams.
         image::load_from_memory_with_format(&data, ty).map_err(|_| Problem::Image)?;
         Ok(Arc::new(Self {
@@ -754,40 +777,23 @@ impl Book {
         {
             return Err(Problem::Input);
         }
-        if self
-            .paragraphs
-            .iter()
-            .map(|p| p.shapes.len())
-            .sum::<usize>()
-            > 256
-            || self.paragraphs.iter().any(|p| {
-                !p.shapes.is_empty()
-                    && (p.table != 0
-                        || p.shapes
-                            .iter()
-                            .any(|s| s.rect[2] == 0 || s.rect[3] == 0 || s.weight > 1000))
-            })
-        {
+        if self.paragraphs.iter().any(|p| {
+            !p.shapes.is_empty()
+                && (p.table != 0
+                    || p.shapes
+                        .iter()
+                        .any(|s| s.rect[2] == 0 || s.rect[3] == 0 || s.weight > 1000))
+        }) {
             return Err(Problem::TooComplex);
         }
-        if self.cost() > 16 * 1024 * 1024
-            || self.runs.len() > 65_536
-            || self
-                .paragraphs
-                .iter()
-                .filter(|p| p.picture.is_some())
-                .count()
-                > 64
-        {
+        if self.runs.len() > 65_536 {
             return Err(Problem::TooComplex);
         }
-        let pixels = self
-            .paragraphs
-            .iter()
-            .filter_map(|p| p.picture.as_ref())
-            .map(|p| u64::from(p.width) * u64::from(p.height))
-            .sum::<u64>();
-        if pixels > 32_000_000 {
+        let mut images = ImageBudget::default();
+        for pic in self.paragraphs.iter().filter_map(|p| p.picture.as_ref()) {
+            images.charge(pic.bytes.len(), pic.width, pic.height)?;
+        }
+        if self.cost() > document::MAX_FILE {
             return Err(Problem::TooComplex);
         }
         let mut rows = 0;
@@ -861,6 +867,11 @@ impl Book {
             .get(end.checked_sub(1)?)
             .filter(|n| n.base.end >= at)
     }
+    /// Group ruby follows the first base character, even when the group wraps.
+    pub fn ruby_color(&self, ruby: &Ruby) -> u32 {
+        self.display_style(ruby.base.start).color
+    }
+
     pub fn readings(&self, range: Range<usize>) -> &[Ruby] {
         let a = self.ruby.partition_point(|r| r.base.end <= range.start);
         let z = self.ruby.partition_point(|r| r.base.start < range.end);
@@ -1023,9 +1034,7 @@ impl Book {
         let first = self.row_at(range.start);
         let last = self.row_at(range.end);
         let extra = value.matches('\n').count();
-        if self.paragraphs.len() - (last - first) + extra > 20_000 {
-            return Err(Problem::TextSize);
-        }
+        document::check_paragraphs(self.paragraphs.len() - (last - first) + extra)?;
         let mut continuation = self.paragraphs[first].clone();
         continuation.before = Break::None;
         continuation.paper = None;
@@ -1181,5 +1190,23 @@ impl Book {
             }
         });
         self.replace(start..end, &next[start..after], face)
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    #[test]
+    fn large_document_image_budget_checks_dimensions_before_decode() {
+        let mut budget = ImageBudget::default();
+        for _ in 0..2 {
+            budget.charge(9 * 1024 * 1024, 8000, 6000).unwrap();
+        }
+        assert_eq!(budget.charge(1, 8000, 6000), Err(Problem::TooComplex));
+        assert_eq!(budget.charge(1, u32::MAX, u32::MAX), Err(Problem::Image));
+        assert_eq!(
+            budget.charge(document::MAX_FILE, 1, 1),
+            Err(Problem::TooComplex)
+        );
     }
 }

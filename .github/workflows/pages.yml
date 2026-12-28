@@ -1,0 +1,65 @@
+name: Nihime Web
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nihime-web-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust and wasm-bindgen
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=0.2.131
+          tool="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 120 -o tool.tar.gz \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$tool.tar.gz"
+          echo '98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862  tool.tar.gz' | sha256sum -c -
+          tar xzf tool.tar.gz "$tool/wasm-bindgen"
+          echo "WASM_BINDGEN=$RUNNER_TEMP/$tool/wasm-bindgen" >> "$GITHUB_ENV"
+      - name: Build and verify web package
+        run: |
+          ./scripts/build-web.sh
+          node --input-type=module --check < dist/web/bridge.js
+          for file in index.html editor.js editor_bg.wasm THIRD_PARTY_NOTICES.txt; do
+            test -s "dist/web/$file"
+          done
+          cmp LICENSE dist/web/LICENSE
+          for file in assets/*OFL.txt; do cmp "$file" "dist/web/${file##*/}"; done
+          sed -i "s|https://github.com/OpenJTD/nihime\"|https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA\"|" dist/web/index.html
+          grep -Fq "/tree/$GITHUB_SHA" dist/web/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/web
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'OpenJTD/nihime'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

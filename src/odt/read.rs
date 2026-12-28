@@ -39,7 +39,9 @@ pub fn decode(bytes: &[u8]) -> Result<Book> {
         return Err(Problem::FileSize);
     }
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| Invalid)?;
-    if archive.len() > 512 || member(&mut archive, "mimetype", 100)? != MIME.as_bytes() {
+    if archive.len() > u16::MAX as usize
+        || member(&mut archive, "mimetype", 100)? != MIME.as_bytes()
+    {
         return Err(Invalid);
     }
     let mut state = State::default();
@@ -90,7 +92,7 @@ struct State {
     masters: HashMap<String, [u16; 2]>,
     list_kinds: HashMap<String, List>,
     below: std::collections::HashSet<String>,
-    images: usize,
+    images: ImageBudget,
     ruby: Vec<Ruby>,
     header: String,
     footer: String,
@@ -239,9 +241,7 @@ impl State {
         Ok(())
     }
     fn paragraph(&mut self, para: Para) -> Result<()> {
-        if self.paras.len() >= 20_000 {
-            return Err(Problem::TextSize);
-        }
+        crate::document::check_paragraphs(self.paras.len() + 1)?;
         if !self.paras.is_empty() {
             self.append("\n", Style::default())?;
         }
@@ -322,7 +322,6 @@ fn parse(bytes: &[u8], state: &mut State, archive: &mut Archive<'_>) -> Result<(
     let mut rules = HashMap::<String, CellRule>::new();
     let mut graphics = HashMap::<String, Frame>::new();
     let mut shapes = HashMap::<String, Shape>::new();
-    let mut shape_count = 0;
     let mut frame = None;
     let mut frame_width = None;
     let mm100 = |value: &str| {
@@ -786,9 +785,7 @@ fn parse(bytes: &[u8], state: &mut State, archive: &mut Archive<'_>) -> Result<(
                         state.paragraph(p)?;
                     }
                     b"draw:rect" | b"draw:ellipse" | b"draw:line" if in_para => {
-                        shape_count += 1;
-                        if shape_count > 256
-                            || table != 0
+                        if table != 0
                             || attr(&e, "text:anchor-type") != "paragraph"
                             || !attr(&e, "draw:transform").is_empty()
                         {
@@ -835,21 +832,17 @@ fn parse(bytes: &[u8], state: &mut State, archive: &mut Archive<'_>) -> Result<(
                         let href = attr(&e, "xlink:href");
                         if !href.starts_with("Pictures/")
                             || href.contains("..")
-                            || state.images >= MAX_FILE
+                            || state.images.remaining() == 0
                         {
                             return Err(Unsupported);
                         }
-                        let data = member(
-                            archive,
-                            &href,
-                            (MAX_FILE - state.images).min(8 * 1024 * 1024),
-                        )?;
-                        state.images += data.len();
+                        let data = member(archive, &href, state.images.remaining())?;
                         let p = state.paras.last_mut().ok_or(Invalid)?;
                         if p.picture.is_some() {
                             return Err(Unsupported);
                         }
-                        let mut picture = Picture::parse(Arc::from(data))?;
+                        let mut picture =
+                            Picture::parse_with_budget(Arc::from(data), &mut state.images)?;
                         if let Some(width) = frame_width.take() {
                             Arc::make_mut(&mut picture).display_width = width.clamp(1, 12000);
                         }

@@ -305,7 +305,10 @@ impl Draft {
                 cursor,
             },
         ));
-        while self.history_bytes > MAX_BYTES || self.undo.len() > MAX_CHANGES {
+        // Keep the most recent undo even when one snapshot exceeds the soft budget.
+        while (self.history_bytes > MAX_BYTES && self.undo.len() > 1)
+            || self.undo.len() > MAX_CHANGES
+        {
             self.history_bytes -= self
                 .undo
                 .pop_front()

@@ -130,6 +130,10 @@ pub fn start_blank() {
     send(Message::Do(Cmd::New))
 }
 #[wasm_bindgen]
+pub fn font_limit() -> usize {
+    document::MAX_FONT
+}
+#[wasm_bindgen]
 pub fn file_limit() -> usize {
     document::MAX_FILE
 }
@@ -250,6 +254,7 @@ pub fn reflect(app: &Editor, sync: bool) {
         Some(Panel::Setup) => "setup",
         Some(Panel::Footnote) => "note",
         Some(Panel::Link) => "link",
+        Some(Panel::Help) => "help",
         Some(Panel::Settings) => "settings",
         Some(Panel::Reading) => "reading",
         Some(_) => "menu",

@@ -335,7 +335,8 @@ fn paragraph(out: &mut String, b: &Book, row: usize, range: Range<usize>, col: u
         if let Some(r) = ruby.next_if(|r| end == r.base.end) {
             write!(
                 out,
-                "</text:ruby-base><text:ruby-text>{}</text:ruby-text></text:ruby>",
+                r#"</text:ruby-base><text:ruby-text text:style-name="RubyInk{:06x}">{}</text:ruby-text></text:ruby>"#,
+                b.ruby_color(r),
                 quick_xml::escape::escape(r.reading.as_str())
             )
             .unwrap();
@@ -364,6 +365,14 @@ fn content(book: &Book) -> Result<String> {
         .unwrap();
     }
     out.push_str(r##"</office:font-face-decls><office:automatic-styles><style:style style:family="table-cell" style:name="Cell"><style:table-cell-properties fo:border="0.6pt solid #99a8a5" fo:padding="1.6mm"/></style:style><text:list-style style:name="Bullet"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style><text:list-style style:name="Number"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##);
+    let ruby_colors = book
+        .ruby
+        .iter()
+        .map(|r| book.ruby_color(r))
+        .collect::<std::collections::BTreeSet<_>>();
+    for color in ruby_colors {
+        write!(out, r##"<style:style style:name="RubyInk{color:06x}" style:family="text"><style:text-properties fo:color="#{color:06x}"/></style:style>"##).unwrap();
+    }
     if book.ruby.iter().any(|r| r.below) {
         out.push_str(r#"<style:style style:name="Below" style:family="ruby"><style:ruby-properties style:ruby-position="below"/></style:style>"#);
     }
@@ -570,6 +579,17 @@ fn canonical(book: &Book) -> Book {
 
 pub fn encode(book: &Book) -> Result<Vec<u8>> {
     book.validate()?;
+    // Five package members plus one per picture. Keep the classic ZIP
+    // directory bound consistent with the reader.
+    if book
+        .paragraphs
+        .iter()
+        .filter(|p| p.picture.is_some())
+        .count()
+        > u16::MAX as usize - 5
+    {
+        return Err(Problem::TooComplex);
+    }
     let book = &canonical(book);
     book.validate()?;
     let mut archive = ZipWriter::new(Cursor::new(Vec::<u8>::new()));

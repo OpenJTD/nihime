@@ -2661,7 +2661,7 @@ dependencies = [
 [[package]]
 name = "rjtd-core"
 version = "0.0.3"
-source = "git+https://github.com/OpenJTD/rjtd.git?rev=9274a2510a181bd03ca508037185da7e49258e66#9274a2510a181bd03ca508037185da7e49258e66"
+source = "git+https://github.com/OpenJTD/rjtd.git?rev=6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf#6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf"
 dependencies = [
  "cfb",
 ]
@@ -2669,7 +2669,7 @@ dependencies = [
 [[package]]
 name = "rjtd-export"
 version = "0.0.3"
-source = "git+https://github.com/OpenJTD/rjtd.git?rev=9274a2510a181bd03ca508037185da7e49258e66#9274a2510a181bd03ca508037185da7e49258e66"
+source = "git+https://github.com/OpenJTD/rjtd.git?rev=6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf#6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf"
 dependencies = [
  "image",
  "pdf-writer",
@@ -2682,7 +2682,7 @@ dependencies = [
 [[package]]
 name = "rjtd-model"
 version = "0.0.3"
-source = "git+https://github.com/OpenJTD/rjtd.git?rev=9274a2510a181bd03ca508037185da7e49258e66#9274a2510a181bd03ca508037185da7e49258e66"
+source = "git+https://github.com/OpenJTD/rjtd.git?rev=6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf#6f6b20ce56be20aaee34fbacd2b22f5bd375ddbf"
 dependencies = [
  "base64",
  "image",

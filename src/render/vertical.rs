@@ -30,6 +30,7 @@ pub(super) fn vertical_reading(
     top: f32,
     space: f32,
     size: f32,
+    color: u32,
 ) {
     if text.is_empty() {
         return;
@@ -45,7 +46,7 @@ pub(super) fn vertical_reading(
         let x = x + dx;
         let y = y + (i as f32 + 0.5) * gap + em * 0.35 + dy;
         let t = quick_xml::escape::escape(g);
-        write!(out,r##"<text x="{x}" y="{y}" font-family="{font}" font-size="{em}" fill="#455756" text-anchor="middle">{t}</text>"##).unwrap();
+        write!(out,r##"<text x="{x}" y="{y}" font-family="{font}" font-size="{em}" fill="#{color:06x}" text-anchor="middle">{t}</text>"##).unwrap();
     }
 }
 
@@ -65,9 +66,17 @@ pub(super) fn split_note(
     let (x, y) = origin;
     for (part, v) in [(&text[..split], -0.26), (&text[split..], 0.26)] {
         if vertical {
-            vertical_reading(out, part, x - v * em, y, space, em * 0.48);
+            vertical_reading(out, part, x - v * em, y, space, em * 0.48, LABEL_COLOR);
         } else {
-            fitted_label(out, part, x, y + (v + 0.17) * em, space, Some(em * 0.48));
+            fitted_label(
+                out,
+                part,
+                x,
+                y + (v + 0.17) * em,
+                space,
+                Some(em * 0.48),
+                LABEL_COLOR,
+            );
         }
     }
 }
@@ -89,6 +98,7 @@ pub(super) fn vertical_line(
             line.stops[0].x - 7.,
             22.,
             Some(max_em.min(16.)),
+            LABEL_COLOR,
         );
     }
     let mut i = 0;

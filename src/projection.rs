@@ -169,7 +169,7 @@ pub(crate) fn apply(core: &DocumentCore, b: &mut Book) -> Result<()> {
     }
     let candidates = d.figure_shape_candidates();
     let tables = !d.table_candidates().is_empty();
-    if !tables && candidates.is_empty() || candidates.len() > 256 {
+    if !tables && candidates.is_empty() {
         return Ok(());
     }
     let Ok(svg) = core.render_page_svg(0) else {

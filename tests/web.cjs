@@ -17,7 +17,8 @@ const mime = {
 
 test("Nihime · IME, languages, tables, images, pages, PDF and editable copies", { timeout: 160000 }, async (t) => {
   const server = http.createServer((req, res) => {
-    const file = req.url === "/" ? "index.html" : req.url.slice(1);
+    if (!req.url.startsWith("/nihime/")) return res.writeHead(404).end();
+    const file = req.url.slice("/nihime/".length) || "index.html";
     if (!Object.hasOwn(mime, file)) return res.writeHead(404).end();
     res.setHeader("Content-Type", mime[file]);
     fs.createReadStream(path.join(webDir, file)).pipe(res);
@@ -78,17 +79,12 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
     for (let i=0; i<index; i++) await key("ArrowDown");
     await key("Enter");
   }
-  // Save as ODT is explicit in the local JTD writer build. Other builds
-  // still use ODT by default.
   async function odtCopy() {
-    if (!process.env.NIHIME_JTD_WRITER) {
-      return download(() => key("Control+s"), ".odt");
-    }
     await page.evaluate(() => { window.showSaveFilePicker = undefined; });
     page.once("dialog", dialog => dialog.accept(dialog.defaultValue()));
     return download(() => fileCommand(6),".odt");
   }
-  async function newJtdCopy() {
+  async function newJtdCopy(modified = true) {
     await page.evaluate(() => { window.showSaveFilePicker = undefined; });
     await key("Control+s");
     await panel("menu");
@@ -96,7 +92,7 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
     await panel("");
     assert.equal(result.buffer.subarray(0,8).toString("hex"),"d0cf11e0a1b11ae1");
     assert.ok(!result.buffer.includes(Buffer.from("OpenJTD.Edit","utf16le")));
-    await dirty(true);
+    await dirty(modified);
     return result;
   }
   async function open(file) {
@@ -130,12 +126,18 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
     });
     await page.waitForFunction(() => document.getElementById("body").value.includes("\ufffc"));
   }
-  await page.goto("http://127.0.0.1:" + server.address().port + "/");
+  await page.goto("http://127.0.0.1:" + server.address().port + "/nihime/");
   await field.waitFor({state:"visible"});
   await frames();
-  const sample = fs.readFileSync(path.join(__dirname, "../assets/letter.txt"), "utf8").trimEnd();
+  const sample = fs.readFileSync(path.join(__dirname, "../assets/senryu.txt"), "utf8").trimEnd();
   await expectText(sample);
   await language("ko");
+  await key("F1");
+  await panel("help");
+  await page.locator("#project").waitFor({state:"visible"});
+  await key("Escape");
+  await panel("");
+  await page.locator("#project").waitFor({state:"hidden"});
   // As at initial startup, let Iced install its input subscription and
   // finish the first paint before sending the next file-picker shortcut.
   async function reloadSample() {
@@ -146,6 +148,14 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
     await expectText(sample);
     await frames();
   }
+  assert.ok((await page.title()).startsWith("一姫二太郎.jtd"));
+  const firstJtd = await newJtdCopy(false);
+  assert.equal(firstJtd.name, "一姫二太郎.jtd");
+  await open(firstJtd);
+  await expectText(sample);
+  await mode("edit");
+  await reloadSample();
+  t.diagnostic("The opening senryu saves to JTD by default");
   if (process.env.OPENJTD_TEST_FONT) {
     const family = process.env.OPENJTD_TEST_FAMILY;
     assert.ok(family, "Set OPENJTD_TEST_FAMILY to the TTF or OTF family name");
@@ -286,6 +296,12 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
   await dirty(false);
   await key("Control+Shift+z");
   await expectText("日本語");
+  // The opening poem is vertical. Match the blank paste destination's page setup.
+  await key("Alt+v");
+  await panel("menu");
+  await key("Home");
+  await key("Enter");
+  await panel("");
   await key("Enter");
   await compose("ㅎ");
   await compose("한");
@@ -568,8 +584,7 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
     await page.screenshot({path:path.join(process.env.OPENJTD_TEST_OUTPUT,"web-writing.png")});
   }
   assert.ok(!html.includes("text-emphasis:dot"),"development emphasis shortcut leaked");
-  let vertical;
-  if (process.env.NIHIME_JTD_WRITER) vertical=await newJtdCopy();
+  const vertical=await newJtdCopy();
   const jp=await odtCopy();
   if (process.env.OPENJTD_TEST_OUTPUT) {
     fs.writeFileSync(path.join(process.env.OPENJTD_TEST_OUTPUT,"web-writing.odt"), jp.buffer);
@@ -581,7 +596,7 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
   await dirty(false);
   const reopenedHtml=(await exportItem(2,".html")).toString();
   assert.ok(reopenedHtml===html,"ODT reopening keeps the vertical document and annotations");
-  if (vertical) {
+  {
     await open(vertical);
     await mode("edit");
     await expectText(sampleText);
@@ -700,7 +715,7 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
   await page.setViewportSize({width:1220,height:820});
   await frames();
   // Open a saved ODT before exercising ODT-specific chooser semantics.
-  if (process.env.NIHIME_JTD_WRITER) {
+  {
     const short=await odtCopy();
     await dirty(false);
     await open(short);
@@ -749,12 +764,8 @@ test("Nihime · IME, languages, tables, images, pages, PDF and editable copies",
   await key("Alt+n");
   await expectText("");
   await insert("New document");
-  if (process.env.NIHIME_JTD_WRITER) {
-    await newJtdCopy();
-    await key("Control+z");
-  } else {
-    await download(()=>key("Control+s"),".odt");
-  }
+  await newJtdCopy();
+  await key("Control+z");
   assert.equal(await page.evaluate(()=>writes.committed),2);
   t.diagnostic("Short modal scrolling, simulated Save As cancellation, external edit conflict and new document isolation");
   await dirty(false);

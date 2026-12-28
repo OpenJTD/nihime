@@ -141,11 +141,9 @@ fn content(book: &Book, mut start: usize, end: usize, out: &mut String, md: bool
         let ruby = book.ruby.get(reading);
         if let Some(r) = ruby {
             if r.base.start == start {
-                out.push_str(if r.below {
-                    "<ruby style=\"ruby-position:under\">"
-                } else {
-                    "<ruby>"
-                })
+                let color = book.ruby_color(r);
+                let position = if r.below { ";ruby-position:under" } else { "" };
+                write!(out, r##"<ruby style="color:#{color:06x}{position}">"##).unwrap();
             }
             to = to.min(if r.base.start > start {
                 r.base.start
@@ -442,9 +440,11 @@ mod tests {
         b.paragraphs[1].table = 3;
         b.paragraphs[2].table = 3;
         b.format(3..6, Format::Bold).unwrap();
+        b.format(0..6, Format::Ink(0x8a3344)).unwrap();
         for html in [true, false] {
             let out = export(&b, html).unwrap();
             assert!(out.contains("<rt>とうきょう</rt>"));
+            assert!(out.contains(r##"<ruby style="color:#8a3344">"##));
             assert!(out.contains("a &amp; b"));
             assert_eq!(out.matches("<tr>").count(), 2);
             assert!(out.contains("&lt;script&gt;") && !out.contains("<script>"));

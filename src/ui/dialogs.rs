@@ -727,26 +727,17 @@ impl Editor {
                         l.t("기존 파일과 다른 새 파일명을 선택하세요.","Choose an unused filename.","未使用のファイル名を選択してください。")
                     }
                 };
-                #[cfg(nihime_jtd_writer)]
                 let warning = l.t(
                     "실험 기능입니다. 저장 전에 다시 열어 본문·서식·개체를 대조합니다. 글꼴은 이름만 저장합니다. 이치타로 호환성은 확인되지 않았습니다.",
                     "Experimental. Nihime reopens the copy to check text, formatting and objects. Fonts are stored by name. Ichitaro compatibility is unverified.",
                     "試験機能です。保存前に本文・書式・オブジェクトを再読込して照合します。フォントは名前のみ保存します。一太郎での互換性は未確認です。"
                 );
-                #[cfg(nihime_jtd_writer)]
                 let warning=nihime::source_copy::save_issue(&self.file,self.draft.book()).map_or(warning,|p|p.message(l));
-                #[cfg(not(nihime_jtd_writer))]
-                let warning = l.t(
-                        "실험 기능입니다. 일반 본문의 같은 길이 교체만 지원합니다. 원본의 메타데이터와 이전 쪽 배치가 남으며, 일태랑에서 다시 열기는 확인되지 않았습니다.",
-                        "Experimental. Only same-length plain text substitutions are supported. Original metadata and cached layout remain. Reopening in Ichitaro is unverified.",
-                        "試験機能です。本文の同じ長さの置換のみ対応します。元のメタデータと保存時のレイアウトが残ります。一太郎での再読込は未確認です。"
-                );
                 let mut details = column![
                     self.paragraph(&self.file.name,14.).color(c.accent),
                     self.paragraph(detail,14.),
                     self.paragraph(warning,13.).color(c.dim)
                 ].spacing(10);
-                #[cfg(nihime_jtd_writer)]
                 if self.file.original.is_some() && !self.file.jtd_source {
                     details=details.push(self.paragraph(l.t(
                         "편집 화면의 내용으로 새 JTD를 만듭니다. 해석되지 않은 원본 개체는 옮겨지지 않습니다.",

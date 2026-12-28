@@ -84,6 +84,30 @@ fn rich_round_trip() {
     assert_eq!(decode(&encode(&loaded).unwrap()).unwrap(), loaded);
 }
 #[test]
+fn large_document_many_shapes_round_trip() {
+    let mut book = Book::new("図");
+    book.paragraphs[0].shapes = vec![TEST_SHAPE; 257];
+    let restored = decode(&encode(&book).unwrap()).unwrap();
+    assert_eq!(restored.paragraphs[0].shapes.len(), 257);
+}
+#[test]
+fn large_document_many_small_images_round_trip() {
+    let image = Picture::parse(
+        resvg::tiny_skia::Pixmap::new(1, 1)
+            .unwrap()
+            .encode_png()
+            .unwrap()
+            .into(),
+    )
+    .unwrap();
+    let mut book = Book::new(&vec!["\u{fffc}"; 513].join("\n"));
+    for p in &mut book.paragraphs {
+        p.picture = Some(image.clone());
+    }
+    let restored = decode(&encode(&book).unwrap()).unwrap();
+    assert_eq!(restored.paragraphs, book.paragraphs);
+}
+#[test]
 fn pictures_round_trip_as_assets() {
     let image = resvg::tiny_skia::Pixmap::new(42, 16)
         .unwrap()

@@ -75,7 +75,6 @@ impl Editor {
                     "名前を付けて保存…",
                     "Ctrl+Shift+S"
                 );
-                #[cfg(nihime_jtd_writer)]
                 if !self.saves_jtd() {
                     a!(
                         C::Panel(P::JtdSave(true)),

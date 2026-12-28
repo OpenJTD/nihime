@@ -5,7 +5,6 @@ pub mod draft;
 pub mod fonts;
 mod fragment;
 mod import;
-#[cfg(nihime_jtd_writer)]
 mod jtd;
 pub mod layout;
 pub mod locale;

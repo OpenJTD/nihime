@@ -4,7 +4,7 @@ The standard branch contains only editing commands backed by observed JTD
 structures. Experimental editing code lives on a separate branch. No build
 flag enables it here. Some combinations and existing documents still need
 a stricter check at save time. See [the editing guide](editing.md#saving-a-formatted-jtd)
-for the operations available in a local writer build.
+for supported operations.
 
 ## What needs more evidence
 
@@ -33,10 +33,13 @@ Reading and preserving imported properties is independent of creating
 them. A JTD save stops before changing the destination when a change
 cannot be represented. ODT export requires an explicit action.
 
-The local engine switch selects the newer rjtd writer APIs. It does not
-change the available editing commands. See [local checks](editing.md#optional-local-checks)
+The default build includes the JTD writer. See [local checks](editing.md#optional-local-checks)
 for writer and browser tests.
 
 A successful local round trip checks only the reopened projection. Native
 Ichitaro opening, repair behavior, pagination and a second native save still
 need an independent check.
+
+## Design references
+
+The feature comparison used HOP's public [feature list](https://github.com/golbin/hop/blob/v0.5.6/README.md), [keyboard guide](https://github.com/golbin/hop/blob/v0.5.6/docs/KEYBOARD_SHORTCUTS.md) and public editor screenshot. The implementation uses Iced and rjtd and does not include HOP code or assets.

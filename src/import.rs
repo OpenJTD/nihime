@@ -87,7 +87,6 @@ fn apply_style(
     s
 }
 
-#[cfg(nihime_jtd_writer)]
 pub(crate) fn styles_for_positions(
     positions: &crate::jtd::Positions,
     text: &str,
@@ -236,7 +235,7 @@ fn picture(doc: &Document, b: &mut Book, anchor: Option<usize>) -> Result<()> {
     else {
         return Ok(());
     };
-    if data.mime() != "image/png" || data.len() > 8 * 1024 * 1024 {
+    if data.mime() != "image/png" || data.len() > crate::document::MAX_FILE {
         return Ok(());
     }
     let Ok(mut pic) = Picture::parse(Arc::from(data.payload())) else {
@@ -322,14 +321,9 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
         .sum::<usize>()
         .max(1);
     let mut budget = (64 * 1024 * 1024 / cost).min(8192);
-    #[cfg(nihime_jtd_writer)]
     let source_runs = std::cell::LazyCell::new(|| doc.text_style_runs());
-    #[cfg(nihime_jtd_writer)]
     let exact = crate::jtd::Positions::source(doc, &b.text).filter(|_| !source_runs.is_empty());
-    #[cfg(nihime_jtd_writer)]
     let handled = exact.is_some();
-    #[cfg(not(nihime_jtd_writer))]
-    let handled = false;
     let mut runs = vec![Run { at: 0, style: base }];
     let mut push = |at: usize, style: Style| {
         if let Some(last) = runs.last_mut() {
@@ -479,7 +473,6 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
         at += 1;
         row += 1;
     }
-    #[cfg(nihime_jtd_writer)]
     if let Some(positions) = exact {
         // The block projection omits paragraph delimiters. At a paragraph
         // boundary preserve the actual LF style, including explicit resets.
@@ -487,7 +480,6 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
     }
     runs.dedup_by(|a, b| a.style == b.style);
     b.runs = runs;
-    #[cfg(nihime_jtd_writer)]
     crate::jtd::read_paragraphs(doc, b, base);
     b.references = references;
     if let Some((index, cols, cuts)) = table(doc, b) {

@@ -118,7 +118,6 @@ impl Editor {
             return false;
         }
         match cmd {
-            #[cfg(nihime_jtd_writer)]
             Cmd::Accept if matches!(self.panel, Some(Panel::JtdSave(_) | Panel::SourceCopy)) => {
                 nihime::source_copy::save_issue(&self.file, self.draft.book()).is_none()
             }

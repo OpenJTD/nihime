@@ -273,7 +273,7 @@ mod tests {
         assert!(Family::named("No such font ____").is_none());
     }
     #[test]
-    #[cfg(all(nihime_jtd_writer, not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[ignore = "requires desktop fonts and the local rjtd writer"]
     fn every_displayed_family_survives_the_jtd_name_table() {
         use rjtd_model::{Document, JtdFontEdit, parse_document};

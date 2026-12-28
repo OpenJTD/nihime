@@ -23,7 +23,7 @@ pub fn load_font(data: Vec<u8>) -> Result<Family> {
         .map_or(0, |f| f.total)
         .saturating_add(data.len());
     // One sfnt face per pick. Never parse a collection supplied as a TTF.
-    if data.len() > crate::document::MAX_FILE || total > 64 * 1024 * 1024 {
+    if data.len() > crate::document::MAX_FONT || total > 64 * 1024 * 1024 {
         return Err(Problem::FontLimit);
     }
     if !matches!(data.get(..4), Some(b"OTTO" | b"\x00\x01\x00\x00" | b"true")) {

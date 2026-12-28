@@ -212,22 +212,34 @@ struct Editor {
     #[cfg(target_arch = "wasm32")]
     recent: Vec<Loaded>,
 }
+fn opening_senryu() -> Result<Book> {
+    let mut book = Book::new(document::EXAMPLE.trim_end());
+    book.setup.vertical = true;
+    let all = 0..book.text.len();
+    book.format(all.clone(), Format::Face(Family::Serif))?;
+    book.format(all.clone(), Format::Size(20))?;
+    book.format(all, Format::Ink(0))?;
+    let title = book.row_text(0);
+    book.format(title, Format::Size(25))?;
+    for row in 2..=4 {
+        book.format(book.row_text(row), Format::Indent(3))?;
+    }
+    let signature = book.row_text(6);
+    book.format(signature.clone(), Format::Indent(10))?;
+    book.format(signature.clone(), Format::Size(16))?;
+    book.ruby.push(Ruby {
+        base: signature,
+        reading: "みこと".into(),
+        below: false,
+    });
+    book.validate()?;
+    Ok(book)
+}
+
 impl Editor {
     fn boot() -> (Self, Task<Message>) {
         let (prefs, error) = Preferences::load();
-        let mut book = Book::new(document::EXAMPLE.trim_end());
-        book.format(0..book.text.len(), Format::Ink(0x202124))
-            .expect("bundled example");
-        book.format(0..0, Format::Style(1))
-            .expect("bundled example");
-        book.format(
-            0..book.text.lines().next().unwrap().len(),
-            Format::Ink(0x172747),
-        )
-        .expect("bundled example");
-        let last = book.text.rfind('\n').unwrap() + 1;
-        book.format(last..last, Format::AlignRight)
-            .expect("bundled example");
+        let book = opening_senryu().expect("bundled senryu");
         let layout = Layout::new(&book).expect("bundled example");
         let editor = Self {
             file: DocumentFile::example(),

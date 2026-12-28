@@ -182,7 +182,6 @@ impl Editor {
         };
         match fmt {
             Output::Document => nihime::odt::encode(self.draft.book()),
-            #[cfg(nihime_jtd_writer)]
             Output::SaveJtd if !self.file.jtd_source && self.file.original.is_some() => {
                 nihime::source_copy::create_jtd(self.draft.book())
             }
@@ -207,16 +206,16 @@ impl Editor {
                     .ok_or(Problem::Stream)?;
                 if let Output::Stream(_, id) = fmt {
                     let snapshot = source
-                        .read_stream_with_limit(id, document::MAX_FILE)
+                        .read_stream_with_limit(id, document::MAX_STREAM)
                         .map_err(|_| Problem::Stream)?;
                     if !snapshot.is_complete() {
                         return Err(Problem::Stream);
                     }
                     Ok(snapshot.bytes().to_owned())
-                } else if source.bytes().len() <= document::MAX_FILE {
+                } else if source.bytes().len() <= document::MAX_STREAM {
                     Ok(source.bytes().to_owned())
                 } else {
-                    Err(Problem::FileSize)
+                    Err(Problem::Stream)
                 }
             }
             Output::SourceText => {
@@ -244,7 +243,7 @@ impl Editor {
             #[cfg(not(target_arch = "wasm32"))]
             Output::SourcePdf => {
                 let doc = self.file.original.as_ref().ok_or(Problem::InvalidJtd)?;
-                if doc.page_count() > 1024 {
+                if !nihime::layout::pages_fit(doc.page_count() as usize) {
                     return Err(Problem::TooComplex);
                 }
                 rjtd_export::to_pdf_with_file_name(doc.document(), doc.file_name())
@@ -272,12 +271,7 @@ impl Editor {
         }
     }
     pub fn saves_jtd(&self) -> bool {
-        let name = self.file.name.to_ascii_lowercase();
-        if cfg!(nihime_jtd_writer) {
-            !name.ends_with(".odt")
-        } else {
-            self.file.jtd_source && name.ends_with(".jtd")
-        }
+        !self.file.name.to_ascii_lowercase().ends_with(".odt")
     }
     pub fn save_label(&self) -> &'static str {
         if self.saves_jtd() {

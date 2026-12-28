@@ -123,49 +123,10 @@ fn patch(doc: &Document, text: &str) -> Result<Vec<u8>> {
 
 mod profile;
 pub use profile::unsupported_creation;
-#[cfg(nihime_jtd_writer)]
 mod writer;
-#[cfg(nihime_jtd_writer)]
 pub(crate) use writer::matches_compact_source;
-#[cfg(nihime_jtd_writer)]
 pub use writer::{create_jtd, encode, save_issue};
 
-#[cfg(not(nihime_jtd_writer))]
-pub fn encode(file: &DocumentFile, book: &Book) -> Result<Vec<u8>> {
-    if !file.jtd_source {
-        return Err(Unsupported);
-    }
-    let core = file.original.as_ref().ok_or(Unsupported)?;
-    let doc = core.document();
-    let source = doc.source_containers().first().ok_or(Unsupported)?;
-    let original = crate::document::project(core)?;
-    if original == *book {
-        return Ok(source.bytes().to_vec());
-    }
-    if original.text == book.text {
-        return Err(Problem::JtdFormat);
-    }
-    if original.text.encode_utf16().count() != book.text.encode_utf16().count() {
-        return Err(Problem::JtdLength);
-    }
-    let result = patch(doc, &book.text)?;
-    let (file, reopened) =
-        DocumentFile::decode("verify.jtd".into(), &result).map_err(|_| Unsupported)?;
-    if reopened.text != book.text {
-        return Err(Unsupported);
-    }
-    if reopened != *book {
-        return Err(Problem::JtdFormat);
-    }
-    if file
-        .original
-        .as_ref()
-        .is_none_or(|new| new.page_count() != core.page_count())
-    {
-        return Err(Unsupported);
-    }
-    Ok(result)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,14 +152,12 @@ mod tests {
             bytes
         );
         book.runs[0].style.bold = true;
-        #[cfg(nihime_jtd_writer)]
         assert!(encode(&file, &book).is_ok());
-        #[cfg(not(nihime_jtd_writer))]
-        assert_eq!(encode(&file, &book), Err(Problem::JtdFormat));
         book.runs[0].style.bold = false;
         book.text.push('旅');
-        #[cfg(not(nihime_jtd_writer))]
-        assert_eq!(encode(&file, &book), Err(Problem::JtdLength));
+        let longer = encode(&file, &book).unwrap();
+        let (_, reopened) = DocumentFile::decode("longer.jtd".into(), &longer).unwrap();
+        assert_eq!(reopened, book);
     }
     #[test]
     #[ignore = "requires controlled OPENJTD_FIXTURES"]

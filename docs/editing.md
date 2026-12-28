@@ -24,11 +24,11 @@ JTD and ODT store a family name without the font program or its path. Keep the s
 
 In the browser, you can drop a file while the editor is starting. A newer selection replaces a pending read. Press Escape to cancel that read. If the editor cannot load, choose **Retry** or drop another file.
 
-The sample Japanese letter is editable. Choose **File → New** for a blank page. **Open** accepts an Ichitaro document, a supported ODT or UTF-8 text. You can also drop a file on the page. Dropping a PNG or JPEG inserts a picture in Edit mode.
+The opening senryu, 一姫二太郎, is editable. Only the signature 御眞 carries a ruby reading (みこと). Choose **File → New** for a blank page. **Open** accepts an Ichitaro document, a supported ODT or UTF-8 text. You can also drop a file on the page. Dropping a PNG or JPEG inserts a picture in Edit mode.
 
 In an Ichitaro session, **Original** renders the imported document. **Edit** and **Preview** share a fresh, editable layout. The first **Save** of an opened JTD asks for confirmation. **Save as** requires a fresh JTD destination. A successful save binds that destination for later direct saves in this session. An unchanged document can be copied byte for byte. After a successful JTD write, Original shows the saved file and Undo can still restore the previous text.
 
-With the pinned rjtd revision, new files default to ODT and JTD changes are limited to same-length edits in eligible uncompressed text. The [local writer build](../README.md#local-jtd-writer) adds the operations below. Preserve a copy until you have verified the result in Ichitaro.
+The opening sample starts as **一姫二太郎.jtd**. New documents also default to JTD. Preserve a copy until you have verified the result in Ichitaro.
 
 Choose **Save as ODT** to switch the working file to ODT. The session keeps its original view after that save. Reopening the ODT later only opens the draft. Keep the JTD separately if you need to compare or export the source again.
 
@@ -39,11 +39,19 @@ A dot next to the name marks unsaved edits. When replacing the document, choose 
 - Web preferences use local storage for the current origin. The local preview script can choose a different port on each launch. The desktop app stores settings in `OpenJTD/preferences.json` under Application Support on macOS, APPDATA on Windows or the XDG configuration directory on Linux.
 - The macOS print panel receives a PDF. Other desktop builds ask the default browser to print a temporary local HTML document. The web app passes a temporary document with page images to the browser's print dialog. Check paper size, margins and scaling in the dialog.
 
+## Large documents
+
+Nihime accepts files up to 512 MiB and up to 32 MiB of UTF-8 body text. These are upper bounds. A file can still exceed the memory available for editing, especially in a browser. JTD saving also depends on which structures the writer supports.
+
+The editor budgets memory for paragraphs, pages and caret positions. For images, it estimates the decoded size at four bytes per pixel, up to 256 MiB per image and 512 MiB across all placements. A small JPEG can take much more space when decoded. Reduce the pixel dimensions if an image is too large.
+
+Undo history keeps up to 128 changes within a 24 MiB budget, retaining the latest undo even if that snapshot alone exceeds the budget. Archive expansion, individual export buffers and Finder previews have separate safeguards.
+
 ## Saving a formatted JTD
 
-In the local writer build, use **Save** on a new document, a UTF-8 text file or a JTD. For JTT and JTTC templates, the confirmation describes a **new** JTD based on the editable content. Unrecognized template objects stay in the template. The source path is never used as the destination. When working in ODT, choose **File → Save as JTD…** to create a JTD. Later saves use the chosen file. Nihime reopens the bytes in memory and compares the text, character runs, paragraphs, page settings, annotations and objects with the draft. If they differ, it stops before replacing the file. An ODT save is a separate, explicit action.
+Use **Save** on a new document, a UTF-8 text file or a JTD. For JTT and JTTC templates, the confirmation describes a **new** JTD based on the editable content. Unrecognized template objects stay in the template. The source path is never used as the destination. When working in ODT, choose **File → Save as JTD…** to create a JTD. Later saves use the chosen file. Nihime reopens the bytes in memory and compares the text, character runs, paragraphs, page settings, annotations and objects with the draft. If they differ, it stops before replacing the file. An ODT save is a separate, explicit action.
 
-| Area | What the local JTD writer handles |
+| Area | What the JTD writer handles |
 | --- | --- |
 | Characters | Installed or bundled family by name, size, color, bold, italic, underline and super- or subscript in combination. |
 | Paragraphs | Left, center and right alignment, first-line and hanging indents, space after a paragraph, fixed and proportional line spacing. |
@@ -154,17 +162,17 @@ cargo test --locked -p nihime -- --include-ignored
 node --test tests/web.cjs
 ```
 
-To test the local writer in the browser with the generated reading program, build the local web package first. The test edits a table, inserts a picture, downloads a JTD copy and verifies the picture, note, ruby and cells after reopening.
+Run `scripts/build-web.sh` before testing the generated reading program in the browser. The test edits a table, inserts a picture, downloads a JTD copy and verifies the picture, note, ruby and cells after reopening.
 
 ```sh
 export OPENJTD_TEST_OUTPUT="$(mktemp -d)"
-OPENJTD_SCREEN=reading scripts/with-local-rjtd.sh /path/to/rjtd/rjtd cargo test --locked --bin nihime -- --ignored offscreen
-NIHIME_JTD_WRITER=1 OPENJTD_RICH="$OPENJTD_TEST_OUTPUT/Nihime-reading.jtd" OPENJTD_WEB_DIR="$PWD/dist/local-rjtd/web" node --test tests/web.cjs
+OPENJTD_SCREEN=reading cargo test --locked --bin nihime -- --ignored offscreen
+OPENJTD_RICH="$OPENJTD_TEST_OUTPUT/Nihime-reading.jtd" node --test tests/web.cjs
 ```
 
 Set `OPENJTD_SCREEN=verticaljtd` instead of `reading` to generate a separate vertical writing example with ruby and a two-digit date or time. The `OPENJTD_RICH` browser check expects the reading program.
 
-Set `OPENJTD_TEST_FONT` to an individual TTF or OTF file and `OPENJTD_TEST_FAMILY` to its family name to check font selection and JTD reopening with the local writer.
+Set `OPENJTD_TEST_FONT` to an individual TTF or OTF file and `OPENJTD_TEST_FAMILY` to its family name to check font selection and JTD reopening.
 
 The synthetic case containing `WQ-1234-TA` also exercises JTD substitutions, save conflicts and reopening in the browser tests. Do not commit user fixtures. On macOS, the following checks exercise a private pasteboard and the two Quick Look render paths without registering file types.
 

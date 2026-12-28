@@ -1,5 +1,5 @@
 import init, {
-  key, composition, input, select_range, opened, open_failed, font_file, file_limit, paste_result,
+  key, composition, input, select_range, opened, open_failed, font_file, font_limit, file_limit, paste_result,
   submit, field_value, start_blank, save_result, copy_range, cut_selection, paste_rich
 } from "./editor.js";
 
@@ -234,6 +234,9 @@ globalThis.openjtd = {
   status(title, language, editing, changed, form, mode) {
     if (document.title !== title) document.title = title;
     lang = language;
+    const links = byId("project").querySelectorAll("a");
+    links[0].textContent = t("소스 코드", "Source", "ソースコード");
+    links[2].textContent = t("고지", "Notices", "ライセンス情報");
     document.documentElement.lang = lang;
     editor.lang = lang;
     editor.setAttribute("aria-label", t("본문", "Document", "本文"));
@@ -392,7 +395,7 @@ fontPicker.addEventListener("change", async () => {
   const file = fontPicker.files[0];
   if (!file) return;
   fontPicker.value = "";
-  if (file.size > file_limit()) return font_file(new Uint8Array(), true);
+  if (file.size > font_limit()) return font_file(new Uint8Array(), true);
   let data;
   try {
     data = new Uint8Array(await file.arrayBuffer());

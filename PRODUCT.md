@@ -24,11 +24,11 @@ Start from the editable sample, a blank page or a local file. Choose the interfa
 
 ## Capabilities and Constraints
 
-The normal editor supports horizontal and vertical text, readings, digit pairs, one footnote, links, supported tables, pictures and a common page setup. The local rjtd writer saves a checked subset of JTD using observed records. The pinned engine limits JTD changes to supported equal-length text substitutions. The original view retains imported records for comparison. Unsupported changes stop before writing. [Deferred operations](docs/development.md) are documented here and developed on a separate branch. Users can also choose ODT or export PDF, HTML, Markdown, text, SVG and PNG.
+The normal editor supports horizontal and vertical text, readings, digit pairs, one footnote, links, supported tables, pictures and a common page setup. JTD is the default working format. The pinned rjtd writer saves a checked subset using observed records. The original view retains imported records for comparison. Unsupported changes stop before writing. [Deferred operations](docs/development.md) are documented here and developed on a separate branch. Users can also choose ODT or export PDF, HTML, Markdown, text, SVG and PNG.
 
 ## Evidence on Hand
 
-The [sample](assets/letter.txt) and [editor capture](docs/editor.png) are safe to share. Local original documents stay outside the repository. The [editing guide](docs/editing.md) describes automated and manual checks.
+The [sample](assets/senryu.txt) and [editor capture](docs/editor.png) are safe to share. Local original documents stay outside the repository. The [editing guide](docs/editing.md) describes automated and manual checks.
 
 ## Product Principles
 

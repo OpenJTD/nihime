@@ -632,12 +632,13 @@ pub fn compact_body(doc: &Document) -> Result<Option<Book>> {
     if let Some((note, _)) = &pos.note {
         b.notes.push(note.clone());
     }
+    let mut images = ImageBudget::default();
     for ((at, _), frame) in pos.images.iter().zip(&frames) {
         let row = b.row_at(*at);
         if b.paragraphs[row].picture.is_some() {
             return Err(Problem::Image);
         }
-        b.paragraphs[row].picture = Some(decode_picture(doc, frame)?);
+        b.paragraphs[row].picture = Some(decode_picture(doc, frame, &mut images)?);
     }
     for &i in &pos.breaks {
         b.paragraphs[i].before = Break::Page;
@@ -846,12 +847,16 @@ pub fn measured_lines(
 fn decode_picture(
     doc: &Document,
     f: &rjtd_model::DocumentImageFrameCandidate,
+    images: &mut ImageBudget,
 ) -> Result<std::sync::Arc<Picture>> {
     use rjtd_model::NativeImageMode as Mode;
     use std::sync::Arc;
     let data =
         &doc.object_stream_candidates()[f.image_index()].image_payload_spans()[f.payload_index()];
-    let mut picture = Picture::parse(Arc::from(data.payload()))?;
+    if data.len() > images.remaining() {
+        return Err(Problem::TooComplex);
+    }
+    let mut picture = Picture::parse_with_budget(Arc::from(data.payload()), images)?;
     let p = Arc::make_mut(&mut picture);
     let [x, y, w, _] = f.geometry_mm100();
     p.display_width = (f32::from(w) * 96. / 2540.).round().max(1.) as u32;

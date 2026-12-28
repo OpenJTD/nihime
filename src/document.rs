@@ -6,14 +6,26 @@ use crate::{
 use rjtd_model::{Block, Document, DocumentCore, Inline};
 use std::path::Path;
 
-pub const MAX_FILE: usize = 16 * 1024 * 1024;
-pub const MAX_TEXT: usize = 1024 * 1024;
-pub const EXAMPLE: &str = include_str!("../assets/letter.txt");
+// Word's published file and text ceilings, measured here in binary units
+// and UTF-8 bytes. These are editor limits, not JTD field sizes.
+pub const MAX_FILE: usize = 512 * 1024 * 1024;
+pub const MAX_TEXT: usize = 32 * 1024 * 1024;
+// Extracted binary streams and browser fonts are not documents.
+pub const MAX_STREAM: usize = 16 * 1024 * 1024;
+pub const MAX_FONT: usize = 16 * 1024 * 1024;
+
+// A newline is one byte on disk but expands to a full paragraph in memory.
+pub(crate) fn check_paragraphs(count: usize) -> Result<()> {
+    if count.saturating_mul(size_of::<crate::book::Para>()) > 64 * 1024 * 1024 {
+        return Err(Problem::TooComplex);
+    }
+    Ok(())
+}
+pub const EXAMPLE: &str = include_str!("../assets/senryu.txt");
 
 pub struct DocumentFile {
     pub name: String,
     pub original: Option<DocumentCore>,
-    #[cfg(nihime_jtd_writer)]
     saved_view: std::cell::OnceCell<Option<(Book, crate::layout::Layout)>>,
     pub jtd_source: bool,
     pub sample: bool,
@@ -23,17 +35,8 @@ pub struct DocumentFile {
 impl DocumentFile {
     pub fn blank(l: Language) -> Self {
         Self {
-            name: format!(
-                "{}.{}",
-                l.untitled(),
-                if cfg!(nihime_jtd_writer) {
-                    "jtd"
-                } else {
-                    "odt"
-                }
-            ),
+            name: format!("{}.jtd", l.untitled()),
             original: None,
-            #[cfg(nihime_jtd_writer)]
             saved_view: Default::default(),
             jtd_source: false,
             sample: false,
@@ -42,9 +45,8 @@ impl DocumentFile {
     }
     pub fn example() -> Self {
         Self {
-            name: "春の便り.txt".into(),
+            name: format!("{}.jtd", EXAMPLE.lines().next().expect("senryu title")),
             original: None,
-            #[cfg(nihime_jtd_writer)]
             saved_view: Default::default(),
             jtd_source: false,
             sample: true,
@@ -56,7 +58,6 @@ impl DocumentFile {
     pub fn original_source(&self) -> Option<crate::render::Source<'_>> {
         use crate::render::Source;
         let core = self.original.as_ref()?;
-        #[cfg(nihime_jtd_writer)]
         if let Some((book, layout)) = self.saved_view.get_or_init(|| {
             let doc = core.document();
             doc.compact_page_setup()?;
@@ -97,8 +98,12 @@ impl DocumentFile {
             .to_owned();
         let (original, body) = match ext.as_str() {
             "txt" => {
-                let text = std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
-                    .map_err(|_| Problem::BadText)?;
+                let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+                // Even if every line ending is CRLF, normalization can at most halve it.
+                if data.len() > MAX_TEXT * 2 {
+                    return Err(Problem::TextSize);
+                }
+                let text = std::str::from_utf8(data).map_err(|_| Problem::BadText)?;
                 let text = normalize(text);
                 validate(&text)?;
                 (None, Book::new(&text))
@@ -117,7 +122,6 @@ impl DocumentFile {
             Self {
                 name,
                 original,
-                #[cfg(nihime_jtd_writer)]
                 saved_view: Default::default(),
                 jtd_source: ext == "jtd",
                 sample: false,
@@ -131,7 +135,6 @@ impl DocumentFile {
 pub(crate) fn project(doc: &DocumentCore) -> Result<Book> {
     let mut book = editable_body(doc.document())?;
     book.setup.vertical = doc.writing_mode() == rjtd_model::WritingMode::VerticalRl;
-    #[cfg(nihime_jtd_writer)]
     if book.paragraphs.iter().any(|p| p.table != 0)
         && (doc.document().compact_page_setup().is_some()
             || crate::jtd::measured_grid(doc.document()))
@@ -144,7 +147,6 @@ pub(crate) fn project(doc: &DocumentCore) -> Result<Book> {
 }
 
 fn editable_body(doc: &Document) -> Result<Book> {
-    #[cfg(nihime_jtd_writer)]
     if let Some(book) = crate::jtd::compact_body(doc)? {
         return Ok(book);
     }
@@ -230,9 +232,10 @@ pub fn normalize(text: &str) -> String {
 }
 
 pub fn validate(text: &str) -> Result<()> {
-    if text.len() > MAX_TEXT || text.matches('\n').count() >= 20_000 {
+    if text.len() > MAX_TEXT {
         return Err(Problem::TextSize);
     }
+    check_paragraphs(text.matches('\n').count() + 1)?;
     if text
         .chars()
         .any(|c| (c < ' ' && c != '\n' && c != '\t') || matches!(c, '\u{fffe}' | '\u{ffff}'))
@@ -286,6 +289,21 @@ mod tests {
         assert!(d.book().ruby.is_empty());
     }
     #[test]
+    fn large_document_text_and_paragraphs() {
+        assert_eq!(MAX_FILE, 512 * 1024 * 1024);
+        let mut text = "a".repeat(32 * 1024 * 1024);
+        let (_, body) = DocumentFile::decode("large.txt".into(), text.as_bytes()).unwrap();
+        assert_eq!(body.text.len(), MAX_TEXT);
+        drop(body);
+        text.push('a');
+        assert_eq!(validate(&text), Err(Problem::TextSize));
+        drop(text);
+        let (_, mut book) = DocumentFile::decode("lines.txt".into(), &vec![b'\n'; 20_000]).unwrap();
+        book.replace(0..0, "\n", Default::default()).unwrap();
+        assert_eq!(book.paragraphs.len(), 20_002);
+        assert_eq!(check_paragraphs(usize::MAX), Err(Problem::TooComplex));
+    }
+    #[test]
     fn import_limits_and_utf8() {
         let (file, body) =
             DocumentFile::decode("便り.TXT".into(), "\u{feff}行\r\n次\r".as_bytes()).unwrap();
@@ -295,6 +313,6 @@ mod tests {
         assert!(DocumentFile::decode("x.txt".into(), b"x\0y").is_err());
         assert!(DocumentFile::decode("x.jtd".into(), b"damaged").is_err());
         assert!(DocumentFile::decode("x.pdf".into(), b"text").is_err());
-        assert!(validate(&"あ".repeat(360_000)).is_err());
+        assert!(validate(&"あ".repeat(360_000)).is_ok());
     }
 }

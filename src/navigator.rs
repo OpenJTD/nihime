@@ -289,7 +289,7 @@ impl Navigator {
         for (object, stream) in d.object_stream_candidates().iter().enumerate() {
             for (part, data) in stream.image_payload_spans().iter().enumerate() {
                 let target = if matches!(data.mime(), "image/png" | "image/jpeg")
-                    && data.len() <= 8 * 1024 * 1024
+                    && data.len() <= document::MAX_FILE
                 {
                     Target::Picture(object, part)
                 } else {
@@ -453,7 +453,7 @@ impl Navigator {
             } else {
                 l.t("내부 문서", "Inner document", "内部文書")
             };
-            let action = if source.bytes().len() <= document::MAX_FILE {
+            let action = if source.bytes().len() <= document::MAX_STREAM {
                 Target::Extract(Output::Container(i))
             } else {
                 Target::Info
@@ -491,7 +491,7 @@ impl Navigator {
                     )
                 });
                 let key = format!("CFB {} · #{}", i + 1, item.id());
-                let action = if kind == "stream" && item.size() <= document::MAX_FILE as u64 {
+                let action = if kind == "stream" && item.size() <= document::MAX_STREAM as u64 {
                     Target::Extract(Output::Stream(i, item.id()))
                 } else {
                     Target::Info
@@ -608,7 +608,7 @@ impl Editor {
                     .object_stream_candidates()
                     .get(object)
                     .and_then(|s| s.image_payload_spans().get(part))
-                    .filter(|d| d.len() <= 8 * 1024 * 1024)
+                    .filter(|d| d.len() <= document::MAX_FILE)
                     .ok_or(Problem::Image)?;
                 let picture = Picture::parse(Arc::from(data.payload()))?;
                 let collapse = self.mode != Mode::Edit;

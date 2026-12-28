@@ -1,5 +1,4 @@
 use super::*;
-#[cfg(nihime_jtd_writer)]
 mod jtd_editing;
 use iced::{
     Color, Font, Pixels, Rectangle, Renderer,
@@ -17,6 +16,36 @@ fn act(app: &mut Editor, cmd: Cmd) {
 }
 fn key(app: &mut Editor, code: &str, primary: bool, shift: bool, alt: bool) {
     let _ = app.handle_key(code, primary, shift, alt, None).unwrap();
+}
+
+#[test]
+fn opening_senryu_has_ruby_only_on_the_signature_and_a_clean_history() {
+    let app = editor();
+    let book = app.draft.book();
+    assert_eq!(app.file.name, "一姫二太郎.jtd");
+    assert!(book.setup.vertical);
+    assert_eq!(
+        book.text,
+        "一姫二太郎\n\n一太郎\n続いて二姫\nこれもあり\n\n御眞"
+    );
+    assert!(!app.draft.dirty() && !app.draft.can_undo());
+    assert_eq!(book.ruby.len(), 1);
+    let ruby = &book.ruby[0];
+    assert_eq!(&book.text[ruby.base.clone()], "御眞");
+    assert_eq!(ruby.reading, "みこと");
+    assert!(book.runs.iter().all(|run| run.style.color == 0));
+    assert!(app.saves_jtd());
+    assert_eq!(app.file.export_name("jtd"), "一姫二太郎.jtd");
+    assert!(!ruby.below);
+    let odt = app.output(Output::Document).unwrap();
+    let reopened = nihime::odt::decode(&odt).unwrap();
+    assert_eq!(reopened.ruby, book.ruby);
+    assert_eq!(reopened.text, book.text);
+    {
+        let bytes = app.output(Output::SaveJtd).unwrap();
+        let (_, reopened) = DocumentFile::decode("一姫二太郎.jtd".into(), &bytes).unwrap();
+        assert_eq!(&reopened, book);
+    }
 }
 
 #[test]
@@ -232,7 +261,6 @@ fn offscreen_editor() {
             app.draft = d;
             app.draft.mark_saved();
             app.refresh_width();
-            #[cfg(nihime_jtd_writer)]
             if sample == "verticaljtd" {
                 let bytes = app.output(Output::SaveJtd).unwrap();
                 let (file, reopened) =
@@ -272,7 +300,6 @@ fn offscreen_editor() {
                 let _ = app.update(Message::FontFilter("gothic".into()));
             }
         }
-        #[cfg(nihime_jtd_writer)]
         "reading" | "cells" | "jdtsave" | "sourcepage" => {
             let data = jtd_editing::example(&mut app);
             if sample == "reading" {
@@ -562,14 +589,7 @@ fn language_setting_follows_system_unless_explicit_and_preserves_selection() {
     act(&mut app, Cmd::Language(Some(Language::Ja)));
     assert_eq!(app.panel, Some(Panel::Settings));
     assert_eq!(app.lang(), Language::Ja);
-    assert_eq!(
-        app.file.name,
-        if cfg!(nihime_jtd_writer) {
-            "無題.jtd"
-        } else {
-            "無題.odt"
-        }
-    );
+    assert_eq!(app.file.name, "無題.jtd");
     assert_eq!(app.title(), format!("● {} — 二姫", app.file.name));
     let saved = serde_json::to_string(&app.prefs).unwrap();
     let reopened: Preferences = serde_json::from_str(&saved).unwrap();
@@ -975,9 +995,6 @@ fn saving_an_open_jtd_rebinds_the_source_and_retains_undo() {
     act(&mut app, Cmd::New);
     act(&mut app, Cmd::Accept);
     assert_eq!(app.panel, Some(Panel::JtdSave(false)));
-    #[cfg(not(nihime_jtd_writer))]
-    assert!(matches!(app.command(Cmd::Accept), Err(Problem::JtdLength)));
-    #[cfg(nihime_jtd_writer)]
     {
         let bytes = app.output(Output::SaveJtd).unwrap();
         let (_, check) = DocumentFile::decode("edited.jtd".into(), &bytes).unwrap();
@@ -1038,7 +1055,6 @@ fn choose_an_installed_font_and_keep_selection_and_undo() {
     assert!(app.output(Output::Pdf).unwrap().starts_with(b"%PDF"));
     let odt = app.output(Output::Document).unwrap();
     assert_eq!(nihime::odt::decode(&odt).unwrap().style(5).family, family);
-    #[cfg(nihime_jtd_writer)]
     {
         assert!(
             app.menu_items(Panel::File)

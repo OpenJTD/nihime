@@ -5,7 +5,8 @@ mod write;
 pub use read::decode;
 pub use write::encode;
 const MIME: &str = "application/vnd.oasis.opendocument.text";
-const MAX_XML: usize = 16 * 1024 * 1024;
+// Allow markup and escaping while bounding each inflated ZIP member.
+const MAX_XML: usize = 4 * crate::document::MAX_TEXT;
 
 #[cfg(test)]
 mod tests;

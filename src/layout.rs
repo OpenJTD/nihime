@@ -9,7 +9,11 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 const GAP: f32 = 6. * 96. / 25.4;
-const MAX_PAGES: usize = 1024;
+// The editor holds all sheets and caret positions at once. Limit their
+// memory cost rather than rejecting a long document by page count.
+pub fn pages_fit(count: usize) -> bool {
+    count > 0 && count.saturating_mul(size_of::<Sheet>()) <= 64 * 1024 * 1024
+}
 const PAD: f32 = 6.;
 /// Horizontal ASCII, Latin words, brackets and prolonged marks turn clockwise.
 /// CJK punctuation and small kana stay upright and use a shifted origin.
@@ -295,6 +299,7 @@ struct Builder<'a> {
     column: u8,
     width: f32,
     y: f32,
+    line_budget: usize,
     widths: HashMap<(Family, char), f32>,
 }
 
@@ -327,6 +332,7 @@ impl<'a> Builder<'a> {
             column: 0,
             width: (inline - inset - opposite - GAP * (n - 1.)) / n,
             y: margin,
+            line_budget: 768 * 1024 * 1024,
             widths: HashMap::new(),
         }
     }
@@ -366,7 +372,7 @@ impl<'a> Builder<'a> {
         if !force_page && self.column + 1 < self.doc.setup.columns {
             self.column += 1;
         } else {
-            if self.layout.pages.len() >= MAX_PAGES {
+            if !pages_fit(self.layout.pages.len() + 1) {
                 return Err(Problem::TooComplex);
             }
             let prev = self.layout.pages.last().unwrap();
@@ -507,7 +513,13 @@ impl<'a> Builder<'a> {
             flow: img.frame.placement,
         })
     }
-    fn wrap(&mut self, range: Range<usize>, available: f32, p: &Para, align: Align) -> Vec<Line> {
+    fn wrap(
+        &mut self,
+        range: Range<usize>,
+        available: f32,
+        p: &Para,
+        align: Align,
+    ) -> Result<Vec<Line>> {
         let frame = self.frame(p, available);
         let mut depth = 0.;
         let text = &self.doc.text[range.clone()];
@@ -739,6 +751,11 @@ impl<'a> Builder<'a> {
             }
             let height = extent + reading_space + below_space + emphasis_space;
             depth += height;
+            let cost = size_of::<Line>() + stops.capacity() * size_of::<Stop>();
+            self.line_budget = self
+                .line_budget
+                .checked_sub(cost)
+                .ok_or(Problem::TooComplex)?;
             lines.push(Line {
                 top: 0.,
                 height,
@@ -753,7 +770,7 @@ impl<'a> Builder<'a> {
             }
             start = next;
         }
-        lines
+        Ok(lines)
     }
 
     fn place(&mut self, mut line: Line, x: f32, y: f32) {
@@ -808,7 +825,7 @@ impl<'a> Builder<'a> {
             }
         }
         let mut bullet = bullet;
-        for mut line in self.wrap(r, width, p, p.align) {
+        for mut line in self.wrap(r, width, p, p.align)? {
             self.fit(line.height, line.start()..line.end())?;
             let h = line.height;
             if line.start() == anchor && !p.shapes.is_empty() {
@@ -901,7 +918,7 @@ impl<'a> Builder<'a> {
                 };
                 end = end.max(row + rows);
                 let w = cols as f32 * width;
-                let wrapped = self.wrap(r, w - 2. * PAD, p, p.alignment(col));
+                let wrapped = self.wrap(r, w - 2. * PAD, p, p.alignment(col))?;
                 let need = wrapped.iter().map(|l| l.height).sum::<f32>() + 2. * PAD;
                 if rows == 1 {
                     min = min.max(need);
@@ -1002,6 +1019,18 @@ mod tests {
     use super::*;
     use crate::book::Ruby;
     #[test]
+    fn large_document_pages_follow_memory_budget() {
+        let mut book = Book::new(&"\n".repeat(1024));
+        for p in &mut book.paragraphs[1..] {
+            p.before = Break::Page;
+        }
+        assert_eq!(Layout::new(&book).unwrap().pages.len(), 1025);
+        assert!(!pages_fit(usize::MAX));
+        let mut limited = Builder::new(&book);
+        limited.line_budget = 1;
+        assert!(matches!(limited.build(), Err(Problem::TooComplex)));
+    }
+    #[test]
     fn japanese_wrapping_keeps_short_readings_and_closing_marks_together() {
         let mut b = Book::new("日本語の本「東京」の案内です。京都、と大阪。");
         let at = b.text.find("東京").unwrap();
@@ -1013,12 +1042,14 @@ mod tests {
         for cols in [5, 6, 7, 8, 9, 10] {
             let mut builder = Builder::new(&b);
             let advance = builder.advance(b.style(0), "東", 0.);
-            let lines = builder.wrap(
-                0..b.text.len(),
-                advance * cols as f32 + 0.1,
-                &b.paragraphs[0],
-                b.paragraphs[0].align,
-            );
+            let lines = builder
+                .wrap(
+                    0..b.text.len(),
+                    advance * cols as f32 + 0.1,
+                    &b.paragraphs[0],
+                    b.paragraphs[0].align,
+                )
+                .unwrap();
             assert!(
                 lines
                     .iter()

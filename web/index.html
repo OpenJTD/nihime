@@ -32,6 +32,9 @@
     .field.dark { caret-color:#bdd7ff }
     .field.dark:focus { outline-color:#bdd7ff }
     .field::selection { background:#c8dcfa; color:#21252c }
+    #project { position:fixed; bottom:6px; left:50%; transform:translateX(-50%); display:flex;
+      gap:12px; padding:5px 10px; border-radius:4px; background:Canvas; font:13px system-ui; white-space:nowrap }
+    body[data-panel]:not([data-panel="help"]) #project { display:none }
     .print { position:fixed; right:100%; bottom:100%; border:0; width:2px; height:2px }
     @media(prefers-color-scheme: dark){ body { background:#191b1f;color:white } }
   </style>
@@ -41,7 +44,7 @@
   <textarea id="body" aria-label="Document" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" hidden></textarea>
   <div id="preedit" hidden></div>
   <input hidden type="file" id="font-file" accept=".ttf,.otf">
-  <input hidden type="file" id="file" accept=".jtd,.jtt,.jttc,.txt,.odt">
+  <input hidden type="file" id="file" accept=".jtd,.jtt,.jttc,.odt,.txt">
   <input hidden class="field" id="find" type="search" autocomplete="off" spellcheck="false">
   <input hidden class="field" id="replace" type="text" autocomplete="off" spellcheck="false">
   <input hidden class="field" id="number" type="text" inputmode="numeric" autocomplete="off">
@@ -52,6 +55,11 @@
   <input hidden class="field" id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false">
   <input hidden class="field" id="note" type="text" autocomplete="off" spellcheck="false">
   <input hidden class="field" id="reading" type="text" autocomplete="off" spellcheck="false">
+  <nav id="project" aria-label="Nihime">
+    <a href="https://github.com/OpenJTD/nihime" target="_blank" rel="noopener">Source</a>
+    <a href="./LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>
+    <a href="./THIRD_PARTY_NOTICES.txt" target="_blank" rel="noopener">Notices</a>
+  </nav>
   <script type="module" src="./bridge.js"></script>
 </body>
 </html>
