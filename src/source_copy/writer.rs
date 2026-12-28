@@ -217,7 +217,10 @@ fn body(file: Option<&DocumentFile>, book: &Book) -> Result<Vec<u8>> {
     }
     // Keep the byte-local legacy path for substitutions, including projections
     // with a separate picture anchor or a synthetic paragraph boundary.
-    if before.text.encode_utf16().count() == book.text.encode_utf16().count()
+    // Compact documents need the model's container and view updates even
+    // when replacing a single UTF-16 unit in an older Nihime file.
+    if doc.compact_page_setup().is_none()
+        && before.text.encode_utf16().count() == book.text.encode_utf16().count()
         && let Ok(copy) = patch(doc, &book.text)
     {
         return Ok(copy);

@@ -1071,10 +1071,16 @@ fn choose_an_installed_font_and_keep_selection_and_undo() {
         let bytes = app.output(Output::SaveJtd).unwrap();
         let (file, book) = DocumentFile::decode("new.jtd".into(), &bytes).unwrap();
         assert_eq!(book, *app.draft.book());
-        assert_eq!(
-            file.original.unwrap().document().fonts()[0].name(),
-            family.name()
-        );
+        let core = file.original.unwrap();
+        let runs = core.document().text_font_runs();
+        // The view's default face can occupy the first font slot. Check
+        // the selected "font" range and the default on each side instead.
+        assert_eq!(book.style(0).family, Family::Sans);
+        assert_eq!(book.style(5).family, family);
+        assert_eq!(book.style(9).family, Family::Sans);
+        assert!(runs.iter().any(|(range, name)| {
+            range.start == 16 + 5 && range.end == 16 + 9 && *name == family.name()
+        }));
     }
     act(&mut app, Cmd::Undo);
     assert_eq!(app.draft.book().style(5).family, Family::Sans);
