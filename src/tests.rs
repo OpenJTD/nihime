@@ -19,6 +19,13 @@ fn key(app: &mut Editor, code: &str, primary: bool, shift: bool, alt: bool) {
 }
 
 #[test]
+fn opening_senryu_accepts_windows_line_endings() {
+    let lf = document::normalize(document::EXAMPLE);
+    let crlf = lf.replace('\n', "\r\n");
+    assert_eq!(opening_senryu(&crlf).unwrap(), opening_senryu(&lf).unwrap());
+}
+
+#[test]
 fn opening_senryu_has_ruby_only_on_the_signature_and_a_clean_history() {
     let app = editor();
     let book = app.draft.book();

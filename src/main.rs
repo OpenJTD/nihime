@@ -212,8 +212,8 @@ struct Editor {
     #[cfg(target_arch = "wasm32")]
     recent: Vec<Loaded>,
 }
-fn opening_senryu() -> Result<Book> {
-    let mut book = Book::new(document::EXAMPLE.trim_end());
+fn opening_senryu(text: &str) -> Result<Book> {
+    let mut book = Book::new(&document::normalize(text.trim_end()));
     book.setup.vertical = true;
     let all = 0..book.text.len();
     book.format(all.clone(), Format::Face(Family::Serif))?;
@@ -239,7 +239,7 @@ fn opening_senryu() -> Result<Book> {
 impl Editor {
     fn boot() -> (Self, Task<Message>) {
         let (prefs, error) = Preferences::load();
-        let book = opening_senryu().expect("bundled senryu");
+        let book = opening_senryu(document::EXAMPLE).expect("bundled senryu");
         let layout = Layout::new(&book).expect("bundled example");
         let editor = Self {
             file: DocumentFile::example(),
