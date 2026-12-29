@@ -257,7 +257,7 @@ fn replace_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<()
     result
 }
 
-fn settings_path() -> Option<PathBuf> {
+pub(crate) fn settings_path() -> Option<PathBuf> {
     let var = |key: &str| {
         std::env::var_os(key)
             .map(PathBuf::from)
@@ -271,6 +271,43 @@ fn settings_path() -> Option<PathBuf> {
     let root = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|p| p.join(".config")))?;
     Some(root.join("OpenJTD/preferences.json"))
 }
+pub(crate) fn document_dictionary(
+    dir: &Path,
+    path: &Path,
+    draft: &mut nihime::draft::Draft,
+    save: bool,
+) -> Result<()> {
+    let identity = path.to_str().ok_or(Problem::Name)?;
+    let file = dir.join(format!(
+        "{:016x}.json",
+        nihime_ime::fingerprint(identity.as_bytes())
+    ));
+    if save {
+        if draft.dictionary().is_empty() && !file.try_exists().map_err(|_| Problem::Write)? {
+            return Ok(());
+        }
+        let data = draft
+            .dictionary()
+            .encode(identity, draft.text())
+            .map_err(|_| Problem::Settings)?;
+        fs::create_dir_all(dir).map_err(|_| Problem::Write)?;
+        return replace_file(&file, &data, None);
+    }
+    let mut input = match File::open(file) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(Problem::Read),
+    };
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut input)
+        .take(2_097_153)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Problem::Read)?;
+    draft
+        .restore_dictionary(&bytes, identity)
+        .map_err(|_| Problem::Settings)
+}
+
 pub fn settings() -> Option<String> {
     if cfg!(test) {
         return None;

@@ -116,6 +116,30 @@ impl Editor {
             return Ok(Task::none());
         }
         let key = if key == "NumpadEnter" { "Enter" } else { key };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.body_active() && self.internal_ime() {
+            if matches!(
+                key,
+                "ShiftLeft"
+                    | "ShiftRight"
+                    | "ControlLeft"
+                    | "ControlRight"
+                    | "AltLeft"
+                    | "AltRight"
+                    | "SuperLeft"
+                    | "SuperRight"
+                    | "MetaLeft"
+                    | "MetaRight"
+                    | "CapsLock"
+            ) {
+                return Ok(Task::none());
+            }
+            if primary || alt {
+                self.commit_ime()?;
+            } else if let Some(task) = self.ime_key(key, shift, text)? {
+                return Ok(task);
+            }
+        }
         if key == "Escape" {
             return self.command(Cmd::Close);
         }

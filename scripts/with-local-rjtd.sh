@@ -17,7 +17,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/nihime-engine.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$root/target"}
 mkdir -p "$scratch/.cargo" "$root/dist/local-rjtd"
-for item in src assets scripts tests web packaging LICENSE; do
+for item in src crates assets scripts tests web packaging LICENSE; do
     ln -s "$root/$item" "$scratch/$item"
 done
 engine=$(printf '%s' "$engine" | sed 's/[\\"]/\\&/g')

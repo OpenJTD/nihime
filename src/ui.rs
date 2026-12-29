@@ -297,10 +297,14 @@ impl Editor {
         {
             screen = screen.push(self.notice_bar());
         }
-        screen = screen
-            .push(Element::new(Surface(self)))
-            .push(line(c.line))
-            .push(self.footer());
+        screen = screen.push(Element::new(Surface(self)));
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.mode == Mode::Edit
+            && let Some(ime) = &self.ime
+        {
+            screen = screen.push(line(c.line)).push(self.ime_bar(ime));
+        }
+        screen = screen.push(line(c.line)).push(self.footer());
         let base = container(screen)
             .width(Fill)
             .height(Fill)
@@ -327,6 +331,121 @@ impl Editor {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ime_bar(&self, ime: &ime::Input) -> View<'static> {
+        let c = self.colors();
+        let l = self.lang();
+        let s = &ime.state;
+        let mode = if ime.enabled {
+            "あ  Nihime"
+        } else {
+            "A  System"
+        };
+        let kind = if ime.enabled {
+            Look::Active
+        } else {
+            Look::Quiet
+        };
+        let toggle = button(self.label(mode, 13.))
+            .on_press_maybe(
+                (ime.available() && !self.composing && self.body_active())
+                    .then_some(Message::ImeToggle),
+            )
+            .padding([4, 9])
+            .style(move |_, status| style(c, kind, status));
+        let mut bar = row![toggle, self.sep()].align_y(Center).spacing(5);
+        if !ime.available() {
+            bar = bar.push(
+                self.label(
+                    l.t("입력기 로드 실패", "IME unavailable", "読み込み失敗"),
+                    12.,
+                )
+                .color(c.error),
+            );
+        } else if ime.enabled {
+            if !s.active() {
+                let learning = if ime.profile.enabled() {
+                    l.t("사용자 학습 켜짐", "Personal learning on", "個人学習オン")
+                } else {
+                    l.t("사용자 학습 꺼짐", "Personal learning off", "個人学習オフ")
+                };
+                bar = bar.push(
+                    button(self.label(learning, 12.))
+                        .on_press(Message::ImeLearning)
+                        .padding([4, 9])
+                        .style(move |_, status| style(c, Look::Quiet, status)),
+                );
+                if ime.document_error {
+                    bar = bar.push(
+                        self.label(
+                            l.t(
+                                "문서 사전 오류",
+                                "Document dictionary error",
+                                "文書辞書エラー",
+                            ),
+                            12.,
+                        )
+                        .color(c.error),
+                    );
+                }
+                if ime.learning_error {
+                    bar = bar.push(
+                        self.label(
+                            l.t("학습 파일 오류", "Profile error", "学習ファイルエラー"),
+                            12.,
+                        )
+                        .color(c.error),
+                    );
+                }
+                bar = bar.push(
+                    self.label(
+                        l.t(
+                            "로마자 입력   Space 변환   Enter 확정   Esc 취소",
+                            "Romaji   Space convert   Enter confirm   Esc cancel",
+                            "ローマ字入力   Space 変換   Enter 確定   Esc 取消",
+                        ),
+                        12.,
+                    )
+                    .color(c.dim),
+                );
+            } else {
+                let count = s.candidates.len();
+                let label = if count == 0 {
+                    s.reading()
+                } else {
+                    format!("{} / {}", s.index + 1, count)
+                };
+                bar = bar.push(self.label(label, 15.).color(c.accent));
+                if s.pending {
+                    bar = bar.push(self.label("…", 15.));
+                }
+                if let Some(err) = s.error {
+                    bar = bar.push(self.label(format!("{err} !"), 12.).color(c.error));
+                }
+                for (i, word) in s.candidates.iter().enumerate().skip(s.index).take(5) {
+                    let kind = if i == s.index {
+                        Look::Active
+                    } else {
+                        Look::Quiet
+                    };
+                    bar = bar.push(
+                        button(self.label(word, 15.))
+                            .padding([3, 7])
+                            .style(move |_, status| style(c, kind, status))
+                            .on_press(Message::ImePick(word.clone())),
+                    );
+                }
+            }
+        }
+        container(bar)
+            .clip(true)
+            .width(Fill)
+            .height(36)
+            .align_y(Center)
+            .padding([0, 8])
+            .style(background(c.bar))
+            .into()
+    }
     fn footer(&self) -> View<'static> {
         let l = self.lang();
         let c = self.colors();

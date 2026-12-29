@@ -15,6 +15,9 @@ const MAX_BYTES: usize = 24 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Snapshot {
+    // Separate from the serialized Book and visible ruby.
+    #[cfg(not(target_arch = "wasm32"))]
+    confirmed: nihime_ime::DocumentDictionary,
     book: Arc<Book>,
     cursor: Cursor,
 }
@@ -65,6 +68,8 @@ impl Draft {
         Self {
             characters: count(&saved.text),
             current: Snapshot {
+                #[cfg(not(target_arch = "wasm32"))]
+                confirmed: Default::default(),
                 book: saved.clone(),
                 cursor: START,
             },
@@ -74,6 +79,38 @@ impl Draft {
             history_bytes: 0,
             typing: None,
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn remember_conversion(&mut self, start: usize, reading: &str, word: &str) {
+        if self.text().get(start..start.saturating_add(word.len())) == Some(word) {
+            self.current.confirmed.record(start, reading, word);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn conversion_entries(&self, sel: Range<usize>) -> impl Iterator<Item = (&str, &str)> {
+        self.current
+            .confirmed
+            .entries(self.text(), sel, &self.book().ruby, |r| {
+                (r.base.clone(), &r.reading)
+            })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dictionary(&self) -> &nihime_ime::DocumentDictionary {
+        &self.current.confirmed
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore_dictionary(&mut self, data: &[u8], identity: &str) -> std::io::Result<()> {
+        self.current.confirmed =
+            nihime_ime::DocumentDictionary::decode(data, identity, self.text())?;
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn edited_conversions(&self, next: &str) -> nihime_ime::DocumentDictionary {
+        if self.dictionary().is_empty() || next == self.text() {
+            return self.dictionary().clone();
+        }
+        let (start, end, after) = self.book().edit_span(next, self.selection());
+        self.dictionary().edited(start, end, after)
     }
     pub fn book(&self) -> &Book {
         &self.current.book
@@ -298,9 +335,13 @@ impl Draft {
         self.characters = count(&book.text);
         self.redo.clear();
         self.history_bytes += self.book().cost();
+        #[cfg(not(target_arch = "wasm32"))]
+        let confirmed = self.edited_conversions(&book.text);
         self.undo.push_back(std::mem::replace(
             &mut self.current,
             Snapshot {
+                #[cfg(not(target_arch = "wasm32"))]
+                confirmed,
                 book: Arc::new(book),
                 cursor,
             },

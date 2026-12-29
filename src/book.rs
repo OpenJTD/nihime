@@ -1151,17 +1151,11 @@ impl Book {
         self.simplify();
         Ok(())
     }
-    pub fn update_text(
-        &mut self,
-        next: &str,
-        selected: Range<usize>,
-        typing: Option<Style>,
-    ) -> Result<()> {
-        document::validate(next)?;
+    pub(crate) fn edit_span(&self, next: &str, selected: Range<usize>) -> (usize, usize, usize) {
         // Anchor the edit on the caret so repeated characters keep the correct formatting.
         let a = selected.start;
         let tail_len = self.text.len() - selected.end;
-        let (start, end, after) = if next.len() >= a + tail_len
+        if next.len() >= a + tail_len
             && next.starts_with(&self.text[..a])
             && next.ends_with(&self.text[selected.end..])
         {
@@ -1187,7 +1181,16 @@ impl Book {
                 suffix -= 1;
             }
             (first, self.text.len() - suffix, next.len() - suffix)
-        };
+        }
+    }
+    pub fn update_text(
+        &mut self,
+        next: &str,
+        selected: Range<usize>,
+        typing: Option<Style>,
+    ) -> Result<()> {
+        document::validate(next)?;
+        let (start, end, after) = self.edit_span(next, selected);
         let face = typing.unwrap_or_else(|| {
             if end > start {
                 self.style(start)

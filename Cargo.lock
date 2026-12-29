@@ -1853,6 +1853,7 @@ dependencies = [
  "base64",
  "iced",
  "image",
+ "nihime-ime",
  "openjtd-host",
  "pdf-writer",
  "quick-xml",
@@ -1869,6 +1870,13 @@ dependencies = [
  "unicode-segmentation",
  "wasm-bindgen",
  "zip",
+]
+
+[[package]]
+name = "nihime-ime"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

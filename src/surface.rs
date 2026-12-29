@@ -340,7 +340,7 @@ impl Widget<Message, Theme, Renderer> for Surface<'_> {
                     shell.publish(Message::Area(bounds.size()));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if app.body_active() {
+                if app.body_active() && !app.internal_ime() {
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: translated(scene.caret(app), bounds),
                         purpose: input_method::Purpose::Normal,
@@ -370,7 +370,7 @@ impl Widget<Message, Theme, Renderer> for Surface<'_> {
         }
         match event {
             #[cfg(not(target_arch = "wasm32"))]
-            Event::InputMethod(evt) if app.body_active() => {
+            Event::InputMethod(evt) if app.body_active() && !app.internal_ime() => {
                 use input_method::Event as Ime;
                 match evt {
                     Ime::Opened => return,

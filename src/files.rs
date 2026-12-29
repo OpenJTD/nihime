@@ -77,6 +77,9 @@ impl Editor {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if let Some(ime) = &mut self.ime {
+                ime.sync_document(&mut self.draft, loaded.as_ref(), false);
+            }
             self.opened = loaded;
             self.direct = canonical;
         }
@@ -390,6 +393,9 @@ impl Editor {
             self.remember(&data);
             #[cfg(not(target_arch = "wasm32"))]
             {
+                if let Some(ime) = &mut self.ime {
+                    ime.sync_document(&mut self.draft, Some(&data), true);
+                }
                 self.opened = Some(data);
                 self.direct = fmt == Output::Document;
             }

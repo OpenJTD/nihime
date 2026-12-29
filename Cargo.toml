@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace]
-members = ["macos/host", "macos/quicklook"]
+members = ["crates/nihime-ime", "macos/host", "macos/quicklook"]
 default-members = ["."]
 resolver = "3"
 
@@ -28,6 +28,7 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2"
 quick-xml = "0.41"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nihime-ime = { path = "crates/nihime-ime" }
 rfd = "0.16"
 sys-locale = "0.3"
 

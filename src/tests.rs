@@ -1196,3 +1196,232 @@ fn zoomed_two_up_navigation_reveals_the_requested_side_in_reading_order() {
         }
     }
 }
+
+#[test]
+fn nihime_ime_composition_is_one_edit() {
+    let mut app = editor();
+    act(&mut app, Cmd::New);
+    let mut input = ime::Input::default();
+    input.enabled = true;
+    app.ime = Some(input);
+    let _ = app
+        .handle_key("KeyA", false, false, false, Some("a"))
+        .unwrap();
+    assert_eq!(app.draft.text(), "");
+    key(&mut app, "Escape", false, false, false);
+    assert!(!app.draft.can_undo());
+    let _ = app
+        .handle_key("KeyA", false, false, false, Some("a"))
+        .unwrap();
+    let state = &mut app.ime.as_mut().unwrap().state;
+    let id = state.request("", "").id;
+    let _ = app.update(Message::ImeResult(
+        id,
+        nihime_ime::Reply::Candidates(vec!["亜".into(), "阿".into()]),
+    ));
+    key(&mut app, "ShiftLeft", false, true, false);
+    assert_eq!(app.draft.text(), "");
+    key(&mut app, "Space", false, false, false);
+    key(&mut app, "Enter", false, false, false);
+    assert_eq!(app.draft.text(), "阿");
+    assert!(app.draft.undo());
+    assert_eq!(app.draft.text(), "");
+    assert!(!app.draft.can_undo());
+}
+
+#[test]
+fn ime_learns_only_confirmed_choices() {
+    let root = std::env::temp_dir().join(format!("nihime-editor-ime-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("profile.json");
+    let mut app = editor();
+    act(&mut app, Cmd::New);
+    let mut input = ime::Input::default();
+    input.enabled = true;
+    input.profile = nihime_ime::Profile::open(path.clone()).unwrap();
+    app.ime = Some(input);
+    let convert = |app: &mut Editor| {
+        let s = &mut app.ime.as_mut().unwrap().state;
+        s.push('a');
+        let id = s.request("", "").id;
+        let _ = app.update(Message::ImeResult(
+            id,
+            nihime_ime::Reply::Candidates(vec!["亜".into(), "阿".into()]),
+        ));
+    };
+    convert(&mut app);
+    key(&mut app, "Space", false, false, false);
+    app.cancel_ime();
+    convert(&mut app);
+    app.commit_ime().unwrap();
+    assert!(!path.exists());
+    assert!(app.draft.undo());
+    convert(&mut app);
+    let _ = app.update(Message::ImePick("阿".into()));
+    assert_eq!(app.draft.text(), "阿");
+    assert!(path.exists());
+    assert!(app.draft.undo());
+    convert(&mut app);
+    assert_eq!(app.ime.as_ref().unwrap().state.selected(), "阿");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ime_ruby_excludes_replacement_and_tracks_undo() {
+    let mut app = editor();
+    act(&mut app, Cmd::New);
+    app.draft = Draft::new("御眞。");
+    app.draft.select(0, "御眞".len());
+    app.draft.set_reading("ミコト").unwrap();
+    let mut input = ime::Input::default();
+    input.enabled = true;
+    app.ime = Some(input);
+    let convert = |app: &mut Editor| {
+        let s = &mut app.ime.as_mut().unwrap().state;
+        s.clear();
+        for c in "mikoto".chars() {
+            s.push(c)
+        }
+        let id = s.request("", "").id;
+        let _ = app.update(Message::ImeResult(
+            id,
+            nihime_ime::Reply::Candidates(vec!["命".into()]),
+        ));
+        app.ime.as_ref().unwrap().state.selected()
+    };
+    let folder = std::env::temp_dir().join(format!("nihime-ruby-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("romaji.json"),
+        r#"{"mapping":{"mi":"み","ko":"こ","to":"と"}}"#,
+    )
+    .unwrap();
+    app.ime.as_mut().unwrap().state = nihime_ime::Composition::load(&folder).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(convert(&mut app), "命");
+    let end = app.draft.text().len();
+    app.draft.select(end, end);
+    assert_eq!(convert(&mut app), "御眞");
+    assert!(app.draft.undo());
+    app.draft.select(end, end);
+    assert_eq!(convert(&mut app), "命");
+}
+
+#[test]
+fn ime_document_confirmation_tracks_edits_without_writing_ruby() {
+    let mut app = editor();
+    act(&mut app, Cmd::New);
+    let folder = std::env::temp_dir().join(format!("nihime-confirmed-test-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("romaji.json"),
+        r#"{"mapping":{"ki":"き","yo":"よ"}}"#,
+    )
+    .unwrap();
+    let mut input = ime::Input::default();
+    input.enabled = true;
+    input.state = nihime_ime::Composition::load(&folder).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    app.ime = Some(input);
+    let convert = |app: &mut Editor, words: Vec<String>| {
+        let sel = app.draft.selection();
+        let text = app.draft.text();
+        let s = &mut app.ime.as_mut().unwrap().state;
+        s.clear();
+        for c in "kiyo".chars() {
+            s.push(c)
+        }
+        let id = s.request(&text[..sel.start], &text[sel.end..]).id;
+        let _ = app.update(Message::ImeResult(id, nihime_ime::Reply::Candidates(words)));
+    };
+    convert(&mut app, vec!["清".into()]);
+    app.commit_ime().unwrap();
+    assert_eq!(app.draft.conversion_entries(0..0).count(), 0);
+    assert!(app.draft.undo());
+    convert(&mut app, vec!["清".into()]);
+    key(&mut app, "Enter", false, false, false);
+    assert_eq!(app.draft.text(), "清");
+    assert!(app.draft.book().ruby.is_empty());
+    assert_eq!(app.draft.conversion_entries(0..3).count(), 0);
+    assert!(app.draft.undo());
+    assert_eq!(app.draft.conversion_entries(0..0).count(), 0);
+    assert!(app.draft.redo());
+    app.draft.select(0, 0);
+    app.insert("名。").unwrap();
+    convert(&mut app, vec!["寄与".into()]);
+    assert_eq!(
+        app.ime.as_ref().unwrap().state.candidates,
+        ["寄与", "清", "きよ"]
+    );
+    let _ = app.update(Message::ImePick("清".into()));
+    assert_eq!(app.draft.conversion_entries(0..0).count(), 2);
+    app.draft.select(6, 9);
+    app.draft.set_reading("せい").unwrap();
+    assert_eq!(
+        app.draft.conversion_entries(0..0).collect::<Vec<_>>(),
+        [("せい", "清"), ("きよ", "清")]
+    );
+    app.draft.select(6, 12);
+    app.insert("").unwrap();
+    assert_eq!(app.draft.conversion_entries(0..0).count(), 0);
+    assert!(app.draft.undo());
+    assert_eq!(app.draft.conversion_entries(0..0).count(), 2);
+    app.draft = Draft::new("名。");
+    convert(&mut app, vec!["寄与".into()]);
+    assert_eq!(app.ime.as_ref().unwrap().state.candidates, ["寄与", "きよ"]);
+}
+
+#[test]
+fn ime_document_dictionary_reopens_and_isolates_copies() {
+    let root = std::env::temp_dir().join(format!("nihime-dictionary-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let dir = root.join("cache");
+    let new_editor = || {
+        let mut app = editor();
+        act(&mut app, Cmd::New);
+        let mut input = ime::Input::default();
+        input.dictionary_dir = Some(dir.clone());
+        app.ime = Some(input);
+        app
+    };
+    for (name, fmt) in [
+        ("original.odt", Output::Document),
+        ("original.jtd", Output::SaveJtd),
+    ] {
+        let mut app = new_editor();
+        let path = root.join(name);
+        app.insert("清。橋").unwrap();
+        app.draft.select(6, 9);
+        app.draft.set_reading("はし").unwrap();
+        let plain = app.output(fmt).unwrap();
+        app.draft.remember_conversion(0, "きよ", "清");
+        app.draft.remember_conversion(6, "きょう", "橋");
+        assert_eq!(plain, app.output(fmt).unwrap());
+        std::fs::write(&path, &plain).unwrap();
+        let _ = app
+            .saved(fmt, Ok(Some(native::read(&path).unwrap())))
+            .unwrap();
+        assert!(!app.ime.as_ref().unwrap().document_error);
+        let mut next = new_editor();
+        let _ = next
+            .perform(Pending::File(native::read(&path).unwrap()))
+            .unwrap();
+        assert_eq!(
+            next.draft.conversion_entries(0..0).collect::<Vec<_>>(),
+            [("はし", "橋"), ("きよ", "清")]
+        );
+        let copy = root.join(format!("copy-{name}"));
+        std::fs::copy(&path, &copy).unwrap();
+        let _ = next
+            .perform(Pending::File(native::read(&copy).unwrap()))
+            .unwrap();
+        assert_eq!(
+            next.draft.conversion_entries(0..0).collect::<Vec<_>>(),
+            [("はし", "橋")]
+        );
+        let mut changed = Draft::new("別。橋");
+        native::document_dictionary(&dir, &path, &mut changed, false).unwrap();
+        assert!(changed.dictionary().is_empty());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

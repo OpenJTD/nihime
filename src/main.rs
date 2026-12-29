@@ -13,6 +13,8 @@ mod apple;
 mod commands;
 mod files;
 mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+mod ime;
 mod input;
 mod menus;
 mod navigator;
@@ -119,6 +121,14 @@ enum Message {
     Point(Point, bool, u8),
     Do(Cmd),
     Key(keyboard::Event),
+    #[cfg(not(target_arch = "wasm32"))]
+    ImeToggle,
+    #[cfg(not(target_arch = "wasm32"))]
+    ImeLearning,
+    #[cfg(not(target_arch = "wasm32"))]
+    ImePick(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    ImeResult(u64, nihime_ime::Reply),
     Composition(bool),
     #[cfg(not(target_arch = "wasm32"))]
     Commit(String),
@@ -183,6 +193,8 @@ struct Editor {
     archive: Option<Arc<rjtd_model::Document>>,
     size: Size,
     focused: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    ime: Option<ime::Input>,
     composing: bool,
     busy: bool,
     // Only a successful JTD write in this session authorizes the quick path.
@@ -258,6 +270,8 @@ impl Editor {
             icons: icons::Icons::new(),
             size: INITIAL,
             focused: true,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime: ime::Input::configured(),
             composing: false,
             busy: false,
             saved_jtd: false,
@@ -429,7 +443,61 @@ impl Editor {
 
     fn handle(&mut self, msg: Message) -> Result<Task<Message>> {
         use Message as M;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.internal_ime() && self.body_active() {
+            match &msg {
+                M::Do(_) | M::ImeToggle | M::Point(..) | M::Drop(_) => self.commit_ime()?,
+                #[cfg(target_os = "macos")]
+                M::Apple(_) | M::Finder(_) => self.commit_ime()?,
+                #[cfg(not(target_os = "macos"))]
+                M::Paste(_) => self.commit_ime()?,
+                M::Loaded(..) | M::InlineImage(_) => self.cancel_ime(),
+                _ => {}
+            }
+        }
         match msg {
+            #[cfg(not(target_arch = "wasm32"))]
+            M::ImeToggle => {
+                if !self.composing
+                    && let Some(ime) = &mut self.ime
+                    && ime.available()
+                {
+                    ime.enabled = !ime.enabled;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            M::ImeLearning => {
+                if let Some(ime) = &mut self.ime
+                    && !ime.state.active()
+                {
+                    ime.toggle_learning();
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            M::ImeResult(id, reply) => {
+                if let Some(ime) = &mut self.ime {
+                    let sel = self.draft.selection();
+                    let body = self.draft.text();
+                    ime.state.apply_with_dictionary(
+                        id,
+                        reply,
+                        &ime.profile,
+                        &body[..sel.start],
+                        &body[sel.end..],
+                        self.draft.conversion_entries(sel),
+                    );
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            M::ImePick(word) => {
+                if self.body_active()
+                    && let Some(ime) = &mut self.ime
+                    && let Some(i) = ime.state.candidates.iter().position(|w| w == &word)
+                {
+                    ime.state.pick(i);
+                    self.commit_ime()?;
+                }
+            }
             M::Ready => {}
             #[cfg(target_arch = "wasm32")]
             M::FontFile(result) => {
@@ -526,7 +594,7 @@ impl Editor {
             #[cfg(not(target_arch = "wasm32"))]
             M::Commit(text) => {
                 self.composing = false;
-                if self.body_active() && !text.is_empty() {
+                if self.body_active() && !self.internal_ime() && !text.is_empty() {
                     self.insert(&text)?;
                 }
             }
