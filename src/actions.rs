@@ -16,7 +16,7 @@ impl Editor {
             {
                 return Err(reason);
             }
-            let layout = Layout::new(draft.book())?;
+            let layout = self.file.edit_layout(draft.book())?;
             self.layout = layout;
             self.viewport.cache.get_mut().clear();
             self.notice = None;
@@ -37,6 +37,7 @@ impl Editor {
             return Ok(());
         }
         let page = self.active_page();
+        let second = self.current_second_face(page);
         let mut first = None;
         if mode == Mode::Original {
             let doc = self.file.original.as_ref().ok_or(Problem::InvalidJtd)?;
@@ -81,11 +82,21 @@ impl Editor {
                 self.viewport.cache.get_mut().push((0, Ok(p)));
             }
             let scene = self.scene();
-            self.viewport.page_hint = Some(page.min(scene.count.saturating_sub(1)));
-            self.viewport.offset = scene.at_page(page.min(scene.count.saturating_sub(1)));
+            let sheet = page.min(scene.count.saturating_sub(1));
+            self.viewport.page_hint = Some((sheet, self.paired_pages().is_some() && second));
+            self.viewport.offset = self.sheet_origin(&scene, sheet);
         }
         if mode == Mode::Edit {
-            self.reveal();
+            // A measured draft and its original share sheet addresses.
+            // Preserve a visited blank sheet and do not jump to a stale caret.
+            let second = second && self.paired_pages().is_some();
+            if matches!(self.source(), Source::Measured(..))
+                && self.caret_face(page) != Some(second)
+            {
+                self.go_face(page, second);
+            } else {
+                self.reveal();
+            }
         }
         Ok(())
     }
@@ -192,7 +203,10 @@ impl Editor {
             } else {
                 Section::Edited
             })?,
-            Panel::GoTo => self.number = (self.active_page() + 1).to_string(),
+            Panel::GoTo => {
+                let second = self.current_second_face(self.active_page());
+                self.number = (self.first_page_number() + usize::from(second)).to_string();
+            }
             Panel::Link => {
                 let sel = self.draft.selection();
                 self.url = match self.draft.book().reference_at(sel.start) {
@@ -348,11 +362,7 @@ impl Editor {
                 self.reveal();
             }
             Some(Panel::GoTo) => {
-                let n = number()?;
-                if n == 0 || n > self.source().count() {
-                    return Err(Problem::Page);
-                }
-                self.go(n - 1);
+                self.go_to_number(number()?)?;
             }
             Some(Panel::Zoom) => {
                 let n = number()?;

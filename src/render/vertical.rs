@@ -113,7 +113,7 @@ pub(super) fn vertical_line(
         }
         let mut s = book.display_style(a.byte);
         s.family = s.family.for_char(c);
-        let em = pixels(s);
+        let em = line.em(s);
         let height = z.x - a.x;
         let mid = (a.x + z.x) * 0.5;
         if let Some(fill) = s.fill.take() {
@@ -188,9 +188,9 @@ pub(super) fn vertical_line(
             outline,
             text,
             s,
-            -measure * 0.5,
-            measure * 0.5,
-            em * 0.35,
+            -measure * 0.5..measure * 0.5,
+            (em * 0.35, em),
+            1.,
         );
         if s.bold
             && let Some(v) = outline

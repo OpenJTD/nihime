@@ -333,6 +333,7 @@ impl Editor {
         let w = self.size.width;
         let (line_no, col) = self.draft.line_column();
         let scene = self.scene();
+        let paired = self.paired_pages().is_some();
         let mut bar = row![].align_y(Center).spacing(2);
         if !cfg!(target_os = "macos") && !self.prefs.tools {
             bar = bar.push(self.menu_button()).push(self.sep());
@@ -341,24 +342,40 @@ impl Editor {
             .push(self.tool(
                 I::Previous,
                 C::Navigate(-1),
-                l.t("이전 쪽", "Previous page", "前のページ"),
+                if paired {
+                    l.t("이전 용지", "Previous sheet", "前の用紙")
+                } else {
+                    l.t("이전 쪽", "Previous page", "前のページ")
+                },
                 false,
             ))
             .push(
                 self.hint(
                     self.control(
-                        self.label(format!("{} / {}", self.active_page() + 1, scene.count), 12.),
+                        self.label(self.page_label(), 12.),
                         C::Panel(P::GoTo),
                         Look::Quiet,
                     )
                     .padding(5),
-                    P::GoTo.title(l),
+                    if paired {
+                        l.t(
+                            "쪽 이동 · 한 장에 두 쪽",
+                            "Go to page · Two pages per sheet",
+                            "ページへ移動 · 1枚に2ページ",
+                        )
+                    } else {
+                        P::GoTo.title(l)
+                    },
                 ),
             )
             .push(self.tool(
                 I::Next,
                 C::Navigate(1),
-                l.t("다음 쪽", "Next page", "次のページ"),
+                if paired {
+                    l.t("다음 용지", "Next sheet", "次の用紙")
+                } else {
+                    l.t("다음 쪽", "Next page", "次のページ")
+                },
                 false,
             ));
         if self.busy || self.composing {

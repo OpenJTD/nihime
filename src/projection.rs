@@ -9,11 +9,11 @@ use quick_xml::{
 use rjtd_model::DocumentCore;
 mod grid;
 
-fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
+pub(crate) fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     let a = e.try_get_attribute(name.as_bytes()).ok()??;
     Some(std::str::from_utf8(&a.value).ok()?.to_owned())
 }
-fn number(e: &BytesStart<'_>, name: &str) -> Option<f32> {
+pub(crate) fn number(e: &BytesStart<'_>, name: &str) -> Option<f32> {
     attr(e, name)?
         .parse::<f32>()
         .ok()
@@ -129,9 +129,7 @@ pub(crate) fn apply(core: &DocumentCore, b: &mut Book) -> Result<()> {
                 .count()
                 + 1
                 == pages.len()
-            && sizes
-                .iter()
-                .all(|(w, h)| (12000..=60000).contains(w) && (12000..=60000).contains(h))
+            && sizes.iter().all(|&(w, h)| Paper::supports_size(w, h))
         {
             let main = sizes[usize::from(pages[0])];
             b.setup.set_size(main.0, main.1);
@@ -217,11 +215,129 @@ pub(crate) fn apply(core: &DocumentCore, b: &mut Book) -> Result<()> {
     Ok(())
 }
 
+/// Copy only non-body layers from rjtd's own display list. The page is
+/// generated on demand, so opening a book never expands every page to SVG.
+/// The draft owns all ordinary text and any user-editable running matter.
+pub(crate) fn page_ink(core: &DocumentCore, index: usize, b: &Book) -> Result<String> {
+    use crate::locale::Problem;
+    let svg = core
+        .render_page_svg(index as u32)
+        .map_err(|_| Problem::Page)?;
+    non_body_layers(&svg, b)
+}
+
+fn non_body_layers(svg: &str, b: &Book) -> Result<String> {
+    use crate::locale::Problem;
+    if svg.len() > 32 * 1024 * 1024 {
+        return Err(Problem::TooComplex);
+    }
+    let mut xml = Reader::from_str(svg);
+    let mut ink = String::new();
+    let header = b.header.is_empty() && b.even_header.is_empty();
+    loop {
+        let start = xml.buffer_position() as usize;
+        let event = xml.read_event().map_err(|_| Problem::Page)?;
+        let (e, open) = match event {
+            Event::Start(e) => (e, true),
+            Event::Empty(e) => (e, false),
+            Event::Eof => break,
+            _ => continue,
+        };
+        if open && e.name().as_ref() == b"defs" {
+            xml.read_to_end(e.name()).map_err(|_| Problem::Page)?;
+            let defs = &svg[start..xml.buffer_position() as usize];
+            if defs.starts_with(r#"<defs><linearGradient id="rjtd-art-"#) {
+                ink.push_str(defs);
+            }
+            continue;
+        }
+        let Some(class) = attr(&e, "class") else {
+            continue;
+        };
+        let keep = match (e.name().as_ref(), class.as_str()) {
+            (
+                b"g",
+                "rjtd-native-rule-borders"
+                | "rjtd-poster"
+                | "rjtd-document-text-sparse-table-borders"
+                | "rjtd-fdm-vector-primitives"
+                | "rjtd-jseq-formula-projection"
+                | "rjtd-jseq-formula-text-projection"
+                | "rjtd-success-data-test-title-art"
+                | "rjtd-success-data-test-cone-diagram"
+                | "rjtd-success-data-test-fdm-reference-projection"
+                | "rjtd-success-data-test-answer-sheet-hatch"
+                | "rjtd-layout-box-text-projection",
+            ) => true,
+            // The answer sheet includes body labels as well as graphics.
+            // Keep only its rules, diagram and embedded diagram labels.
+            (
+                b"path",
+                "rjtd-recorded-outline"
+                | "rjtd-recorded-art"
+                | "rjtd-success-data-test-answer-sheet-triangle"
+                | "rjtd-success-data-test-answer-sheet-right-angle",
+            )
+            | (b"line", "rjtd-recorded-connector" | "rjtd-success-data-test-answer-sheet-rule")
+            | (b"text", "rjtd-success-data-test-answer-sheet-fdm-text")
+            | (b"rect", "rjtd-recorded-frame")
+            | (b"image", "rjtd-recorded-picture") => true,
+            (b"text", "rjtd-running-header" | "rjtd-native-running-header")
+            | (b"rect", "rjtd-recorded-header-panel") => header,
+            (b"text", "rjtd-page-number" | "rjtd-native-running-pageNumber") => !b.setup.numbers,
+            _ => false,
+        };
+        if keep {
+            if open {
+                xml.read_to_end(e.name()).map_err(|_| Problem::Page)?;
+            }
+            ink.push_str(&svg[start..xml.buffer_position() as usize]);
+        }
+    }
+    Ok(ink)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{document::DocumentFile, layout::Layout, odt, render::Source};
     use std::path::PathBuf;
+
+    #[test]
+    fn measured_ink_does_not_duplicate_body_or_edited_headers() {
+        let svg = r#"<svg><g class="rjtd-poster"><g><path d="M 0 0"/></g></g>
+            <text class="rjtd-text">earlier body</text>
+            <text class="rjtd-running-header">header</text>
+            <text class="rjtd-page-number">23</text>
+            <g class="rjtd-fdm-vector-primitives"><path d="M 2 4"/></g>
+            <text class="rjtd-text rjtd-shanai-lan-text">earlier label</text></svg>"#;
+        let mut b = Book::new("edited body");
+        let ink = non_body_layers(svg, &b).unwrap();
+        assert!(ink.contains("header") && ink.contains("23"));
+        assert!(!ink.contains("earlier"));
+        b.header = "new".into();
+        b.setup.numbers = true;
+        let ink = non_body_layers(svg, &b).unwrap();
+        assert!(!ink.contains("<text"));
+        assert_eq!(ink.matches("<path").count(), 2);
+        assert!(non_body_layers(r#"<g class="rjtd-poster"><path/>"#, &b).is_err());
+    }
+
+    #[test]
+    fn measured_art_keeps_its_paint_and_lines_without_repeating_table_text() {
+        let svg = r##"<svg><defs><linearGradient id="rjtd-art-1-0"/></defs>
+            <path class="rjtd-recorded-art" fill="url(#rjtd-art-1-0)"/>
+            <line class="rjtd-recorded-connector"/>
+            <g class="rjtd-success-data-test-answer-sheet">
+                <line class="rjtd-success-data-test-answer-sheet-rule"/>
+                <text class="rjtd-success-data-test-answer-sheet-text">old answer</text>
+            </g></svg>"##;
+        let ink = non_body_layers(svg, &Book::new("new answer")).unwrap();
+        assert!(ink.contains("linearGradient") && ink.contains("url(#rjtd-art-1-0)"));
+        assert_eq!(ink.matches("<line ").count(), 2);
+        assert!(!ink.contains("old answer"));
+    }
+
     fn load(name: &str) -> Book {
         let p = PathBuf::from(std::env::var_os("OPENJTD_FIXTURES").unwrap())
             .join(format!("{name}.jtd"));

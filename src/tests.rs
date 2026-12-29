@@ -1126,3 +1126,73 @@ fn only_standard_commands_are_available() {
     app.draft.select(0, 0);
     assert!(app.available(Cmd::Panel(Panel::Footnote)));
 }
+
+#[test]
+fn two_up_page_numbers_map_to_sheets_including_an_unpaired_last_face() {
+    let mut app = editor();
+    let mut b = Book::new("一\n三\n五");
+    for p in &mut b.paragraphs[1..] {
+        p.before = nihime::book::Break::Page;
+    }
+    app.layout = Layout::new(&b).unwrap();
+    app.layout.paired_pages = Some(5);
+    app.draft = Draft::from_book(b);
+    app.mode = Mode::Edit;
+    app.viewport.size = iced::Size::new(940., 630.);
+    for (page, sheet, label) in [
+        (2, 0, "1–2 / 5"),
+        (3, 1, "3–4 / 5"),
+        (4, 1, "3–4 / 5"),
+        (5, 2, "5 / 5"),
+        (1, 0, "1–2 / 5"),
+    ] {
+        app.go_to_number(page).unwrap();
+        assert_eq!(app.active_page(), sheet);
+        assert_eq!(app.page_label(), label);
+        assert_eq!(app.first_page_number(), 2 * sheet + 1);
+    }
+    assert_eq!(app.go_to_number(0), Err(Problem::Page));
+    assert_eq!(app.go_to_number(6), Err(Problem::Page));
+    app.layout.paired_pages = None;
+    app.go_to_number(3).unwrap();
+    assert_eq!(app.page_label(), "3 / 3");
+    assert_eq!(app.go_to_number(4), Err(Problem::Page));
+}
+
+#[test]
+fn zoomed_two_up_navigation_reveals_the_requested_side_in_reading_order() {
+    for vertical in [false, true] {
+        let mut app = editor();
+        let mut b = Book::new("一\n二\n三");
+        b.setup.landscape = true;
+        b.setup.vertical = vertical;
+        b.paragraphs[2].before = nihime::book::Break::Page;
+        app.layout = Layout::new(&b).unwrap();
+        app.layout.paired_pages = Some(3);
+        let half = app.layout.width / 2.;
+        let second = &mut app.layout.pages[0].lines[1];
+        if vertical {
+            second.top += half;
+        } else {
+            for s in &mut second.stops {
+                s.x += half;
+            }
+        }
+        app.draft = Draft::from_book(b);
+        app.mode = Mode::Edit;
+        app.viewport.size = Size::new(390., 604.);
+        for p in [1, 2, 3, 2] {
+            app.set_zoom(Zoom::Page, 1);
+            app.go_to_number(p).unwrap();
+            app.set_zoom(Zoom::Percent(100), 1);
+            let scene = app.scene();
+            let caret = scene.caret(&app);
+            assert!(caret.x >= 0. && caret.x + caret.width <= scene.size.width);
+            assert_eq!(app.draft.focus(), (p - 1) * "一\n".len());
+            assert_eq!(scene.offset.x > half / 2., vertical ^ (p == 2));
+            act(&mut app, Cmd::Panel(Panel::GoTo));
+            assert_eq!(app.number, p.to_string());
+            act(&mut app, Cmd::Accept);
+        }
+    }
+}

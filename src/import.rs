@@ -87,6 +87,43 @@ fn apply_style(
     s
 }
 
+// Walk the ordered source style runs once per exact span. A partial
+// paragraph map can still carry font changes within an individual span.
+fn span_styles(
+    text: &str,
+    mut unit: usize,
+    base: Style,
+    source_runs: &[rjtd_model::DocumentStyleRun<'_>],
+    combine: bool,
+    mut emit: impl FnMut(usize, Style),
+) {
+    let mut idx = source_runs.partition_point(|r| r.units.end <= unit);
+    let mut until = unit;
+    for (offset, ch) in text.char_indices() {
+        if unit >= until {
+            while source_runs.get(idx).is_some_and(|r| r.units.end <= unit) {
+                idx += 1;
+            }
+            let mut s = base;
+            if let Some(run) = source_runs.get(idx) {
+                if run.units.contains(&unit) {
+                    s = apply_style(base, run.size, Some(&run.style), run.foreground_bgr);
+                    until = run.units.end;
+                } else {
+                    until = run.units.start;
+                }
+            } else {
+                until = usize::MAX;
+            }
+            if combine {
+                s.combine = Combine::Letters;
+            }
+            emit(offset, s);
+        }
+        unit += ch.len_utf16();
+    }
+}
+
 pub(crate) fn styles_for_positions(
     positions: &crate::jtd::Positions,
     text: &str,
@@ -112,35 +149,19 @@ pub(crate) fn styles_for_positions(
             });
         }
         last = span.bytes.end;
-        let mut unit = span.unit;
-        let mut idx = source_runs.partition_point(|r| r.units.end <= unit);
-        let mut until = unit;
-        for (offset, ch) in text[span.bytes.clone()].char_indices() {
-            if unit >= until {
-                while source_runs.get(idx).is_some_and(|r| r.units.end <= unit) {
-                    idx += 1;
-                }
-                let mut s = base;
-                if let Some(run) = source_runs.get(idx) {
-                    if run.units.contains(&unit) {
-                        s = apply_style(base, run.size, Some(&run.style), run.foreground_bgr);
-                        until = run.units.end;
-                    } else {
-                        until = run.units.start;
-                    }
-                } else {
-                    until = usize::MAX;
-                }
-                if positions.numbers.contains_key(&span.bytes.start) {
-                    s.combine = Combine::Letters;
-                }
+        span_styles(
+            &text[span.bytes.clone()],
+            span.unit,
+            base,
+            source_runs,
+            positions.numbers.contains_key(&span.bytes.start),
+            |offset, style| {
                 runs.push(Run {
                     at: span.bytes.start + offset,
-                    style: s,
-                });
-            }
-            unit += ch.len_utf16();
-        }
+                    style,
+                })
+            },
+        );
     }
     if last < text.len() && text[last..].contains(['\n', '\t']) {
         runs.push(Run {
@@ -268,6 +289,44 @@ fn picture(doc: &Document, b: &mut Book, anchor: Option<usize>) -> Result<()> {
     Ok(())
 }
 
+// The end of a visible span may fall inside a longer physical text
+// event. Inspect only the intervening UTF-16 units, never an adjacent
+// label or an opaque field, when attaching a feed to an existing LF.
+fn paragraph_feed(doc: &Document, left: usize, right: usize) -> bool {
+    use rjtd_model::DocumentTextFlowKind as K;
+    let Some(flow) = doc.document_text_flow() else {
+        return false;
+    };
+    let events = flow.events();
+    let first = events.partition_point(|e| e.unit_end() <= left);
+    let mut feed = false;
+    let mut cursor = left;
+    for e in events[first..]
+        .iter()
+        .take_while(|e| e.unit_start() < right)
+    {
+        if e.unit_start().max(left) != cursor {
+            return false;
+        }
+        match e.kind() {
+            K::Control if e.code() == Some(12) => feed = true,
+            K::Control if e.code() == Some(14) => (),
+            K::Record if matches!(e.record_class(), Some(16 | 32 | 48)) => (),
+            K::Text => {
+                let start = cursor - e.unit_start();
+                let len = e.unit_end().min(right) - cursor;
+                let mut units = e.text().encode_utf16().skip(start).take(len);
+                if !(0..len).all(|_| matches!(units.next(), Some(9 | 10 | 13 | 32 | 0x3000))) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        cursor = e.unit_end().min(right);
+    }
+    feed && cursor == right
+}
+
 pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
     setup(doc, b);
     let mut base = Style::default();
@@ -290,8 +349,7 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
     let mut anchor = None;
     let equations = doc.equation_candidates();
     let mut formula_at = None;
-    // A form feed is outside the visible text. Match its unit address to
-    // the exact end of a mapped run so we cannot split a surrogate or field.
+    // Form feeds live in the physical UTF-16 flow, not the projected text.
     let feeds: Vec<_> = doc
         .document_text_flow()
         .into_iter()
@@ -310,6 +368,7 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
         .filter(|(_, v)| (100..=5000).contains(v))
         .collect();
     let mut breaks = Vec::new();
+    let mut previous = None;
     let mut at = 0;
     let mut row = 0;
     // A source query re-creates the style resolver. Bound work by the input
@@ -338,7 +397,10 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
         runs.push(Run { at, style });
     };
     for (k, block) in doc.blocks().iter().enumerate() {
-        let Block::Paragraph(p) = block else { continue };
+        let Block::Paragraph(p) = block else {
+            previous = None;
+            continue;
+        };
         if k < 2048
             && let Some(attrs) = doc.paragraph_attribute_candidate(k)
             && let Some(para) = b.paragraphs.get_mut(row)
@@ -355,9 +417,15 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
             let (text, span) = match inline {
                 Inline::Text(v) => (v.text(), v.source_span()),
                 Inline::Ruby(r) => (r.base_text(), r.base_source_span()),
-                Inline::Unknown(_) => continue,
+                Inline::Unknown(_) => {
+                    previous = None;
+                    continue;
+                }
             };
             let end = at + text.len();
+            if span.is_none() {
+                previous = None;
+            }
             if b.text.get(at..end) != Some(text) {
                 return Ok(());
             }
@@ -400,9 +468,23 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
                     {
                         formula_at = Some(end + 1)
                     }
+                    if let Some((left, byte)) = previous
+                        && left < span.unit_start()
+                        && b.text.get(byte..at) == Some("\n")
+                    {
+                        // A paragraph separator and formatting may intervene.
+                        // The LF already exists in the draft. Don't split the
+                        // next run or add a second break for an adjacent FF.
+                        let first = feeds.partition_point(|&u| u <= left);
+                        let last = feeds.partition_point(|&u| u < span.unit_start());
+                        if first < last && paragraph_feed(doc, left, span.unit_start()) {
+                            breaks.push(byte);
+                        }
+                    }
                     if end < b.text.len() && feeds.binary_search(&span.unit_end()).is_ok() {
                         breaks.push(end);
                     }
+                    previous = Some((span.unit_end(), end));
                     if Some(span.unit_end()) == image {
                         anchor = Some(at + text.len());
                     }
@@ -443,6 +525,18 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
                     } else {
                         let count = text.encode_utf16().count();
                         if !handled
+                            && span.unit_end().checked_sub(span.unit_start()) == Some(count)
+                            && !source_runs.is_empty()
+                        {
+                            span_styles(
+                                text,
+                                span.unit_start(),
+                                base,
+                                &source_runs,
+                                false,
+                                |offset, s| push(at + offset, s),
+                            );
+                        } else if !handled
                             && count <= budget
                             && count <= 1024
                             && span.unit_end().checked_sub(span.unit_start()) == Some(count)
@@ -467,6 +561,8 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
                     }
                 }
                 row += text.matches('\n').count();
+            } else {
+                previous = None;
             }
             at = end;
         }
@@ -562,6 +658,7 @@ pub(crate) fn project(doc: &Document, b: &mut Book, raw: &str) -> Result<()> {
     }
     // A section record can already contribute a newline. In this case
     // only mark the following paragraph, preserving its existing attributes.
+    breaks.dedup();
     if breaks.len() <= 1023 {
         for pos in breaks.into_iter().rev() {
             let mut new = pos;

@@ -344,7 +344,8 @@ impl Editor {
         {
             return source;
         }
-        Source::Draft(self.draft.book(), self.visible_layout())
+        self.file
+            .draft_source(self.draft.book(), self.visible_layout())
     }
     fn subscription(&self) -> Subscription<Message> {
         let events = event::listen_with(|event, status, _| match event {

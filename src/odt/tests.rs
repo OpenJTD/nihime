@@ -142,6 +142,24 @@ fn fitted_image_is_stable_in_landscape_columns() {
 }
 
 #[test]
+fn small_paper_is_kept_in_the_document_and_in_sections() {
+    let mut b = Book::new("文庫\n新書\n文庫");
+    b.setup.set_size(10500, 14800);
+    assert_eq!(b.setup.paper, Paper::Custom(10500, 14800));
+    b.paragraphs[1].before = Break::Page;
+    b.paragraphs[1].paper = Some([17900, 10500]);
+    b.paragraphs[2].before = Break::Page;
+    let read = decode(&encode(&b).unwrap()).unwrap();
+    assert_eq!(read, b);
+    let layout = crate::layout::Layout::new(&read).unwrap();
+    assert_eq!(layout.pages.len(), 3);
+    assert!(layout.pages[1].width > layout.pages[1].height);
+    assert_eq!(layout.pages[0].width, layout.pages[2].width);
+    b.paragraphs[1].paper = Some([4999, 14800]);
+    assert!(b.validate().is_err());
+}
+
+#[test]
 fn paper_at_a_page_break_round_trips_with_one_running_header() {
     let mut b = Book::new("一枚目\nSecond\n마지막");
     b.header = "原本".into();

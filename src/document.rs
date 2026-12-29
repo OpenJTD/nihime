@@ -26,6 +26,9 @@ pub const EXAMPLE: &str = include_str!("../assets/senryu.txt");
 pub struct DocumentFile {
     pub name: String,
     pub original: Option<DocumentCore>,
+    /// Logical pages on paired sheets, checked once when the file opens.
+    pub original_paired_pages: Option<usize>,
+    geometry: Option<crate::layout::Imported>,
     saved_view: std::cell::OnceCell<Option<(Book, crate::layout::Layout)>>,
     pub jtd_source: bool,
     pub sample: bool,
@@ -36,6 +39,8 @@ impl DocumentFile {
     pub fn blank(l: Language) -> Self {
         Self {
             name: format!("{}.jtd", l.untitled()),
+            original_paired_pages: None,
+            geometry: None,
             original: None,
             saved_view: Default::default(),
             jtd_source: false,
@@ -46,6 +51,8 @@ impl DocumentFile {
     pub fn example() -> Self {
         Self {
             name: format!("{}.jtd", EXAMPLE.lines().next().expect("senryu title")),
+            original_paired_pages: None,
+            geometry: None,
             original: None,
             saved_view: Default::default(),
             jtd_source: false,
@@ -53,6 +60,26 @@ impl DocumentFile {
             untitled: false,
         }
     }
+    /// Reuse checked source positions for the editing sheet and preview.
+    /// These measurements are never authored paragraph properties.
+    pub fn edit_layout(&self, book: &Book) -> Result<crate::layout::Layout> {
+        crate::layout::Layout::for_edit(book, self.geometry.as_ref())
+    }
+
+    pub fn draft_source<'a>(
+        &'a self,
+        book: &'a Book,
+        layout: &'a crate::layout::Layout,
+    ) -> crate::render::Source<'a> {
+        use crate::render::Source;
+        if layout.measured
+            && let Some(core) = &self.original
+        {
+            return Source::Measured(book, layout, core);
+        }
+        Source::Draft(book, layout)
+    }
+
     /// Render a verified Nihime file with its own immutable measured
     /// layout. A similar view header alone never selects this path.
     pub fn original_source(&self) -> Option<crate::render::Source<'_>> {
@@ -118,10 +145,16 @@ impl DocumentFile {
             _ => return Err(Problem::Unsupported),
         };
         body.validate()?;
+        let original_paired_pages = original.as_ref().and_then(paired_pages);
+        let geometry = original
+            .as_ref()
+            .and_then(|doc| crate::layout::Imported::read(doc, &body, original_paired_pages));
         Ok((
             Self {
                 name,
                 original,
+                original_paired_pages,
+                geometry,
                 saved_view: Default::default(),
                 jtd_source: ext == "jtd",
                 sample: false,
@@ -135,6 +168,15 @@ impl DocumentFile {
 pub(crate) fn project(doc: &DocumentCore) -> Result<Book> {
     let mut book = editable_body(doc.document())?;
     book.setup.vertical = doc.writing_mode() == rjtd_model::WritingMode::VerticalRl;
+    // A text edit can invalidate the saved column ranges without changing
+    // the manuscript paper. Do not infer its orientation from panel count.
+    if book.setup.vertical
+        && doc.document().page_size_mm100_candidate().is_none()
+        && doc.document().compact_page_setup().is_none()
+    {
+        let sheet = doc.page_layout();
+        orient_manuscript(&mut book, sheet.width_px(), sheet.height_px());
+    }
     if book.paragraphs.iter().any(|p| p.table != 0)
         && (doc.document().compact_page_setup().is_some()
             || crate::jtd::measured_grid(doc.document()))
@@ -144,6 +186,60 @@ pub(crate) fn project(doc: &DocumentCore) -> Result<Book> {
     crate::projection::apply(doc, &mut book)?;
     book.normalize_structural_styles();
     Ok(book)
+}
+
+fn orient_manuscript(book: &mut Book, width: f32, height: f32) {
+    let (w, h) = book.setup.dimensions();
+    if width > height && (width - h).abs() < 1. && (height - w).abs() < 1. {
+        book.setup.landscape = true;
+    }
+}
+
+fn paired_pages(core: &DocumentCore) -> Option<usize> {
+    let doc = core.document();
+    let n = doc.metadata().saved_logical_page_count_candidate()? as usize;
+    let sheets = core.page_count() as usize;
+    if n < 2 || n.div_ceil(2) != sheets {
+        return None;
+    }
+    // The current engine checks both panel ranges against the recorded
+    // plan. A null or unfamiliar plan must not fall back to paper flags.
+    let info: serde_json::Value = serde_json::from_str(&core.get_document_info()).ok()?;
+    if let Some(plan) = info.get("sheetLayoutCandidate") {
+        return paired_plan(plan, n, sheets).then_some(n);
+    }
+    // Older engines do not expose this field. Portrait invitations can
+    // carry the same paper flags without two side-by-side panels.
+    if !core.page_layout().landscape() {
+        return None;
+    }
+    let [paper] = doc.paper_marks() else {
+        return None;
+    };
+    let [pages] = doc.page_marks() else {
+        return None;
+    };
+    let first = pages.entries().first()?;
+    if first.index() != Some(0) || first.line_start() != Some(0) || paper.entries().len() <= sheets
+    {
+        return None;
+    }
+    // Variable-stride page marks cannot be indexed as fixed-size rows.
+    // Check the sheet starts, including the next pair after the last face.
+    paper.entries()[..=sheets]
+        .iter()
+        .enumerate()
+        .all(|(i, e)| e.index() == (2 * i) as u32 && e.flags() >> 16 == 2)
+        .then_some(n)
+}
+
+fn paired_plan(plan: &serde_json::Value, faces: usize, sheets: usize) -> bool {
+    matches!(
+        plan["basis"].as_str(),
+        Some("vertical-manuscript" | "horizontal-ruled" | "horizontal-flow" | "paired-grid")
+    ) && plan["panelsPerSheet"] == 2
+        && plan["panelCount"] == faces
+        && plan["renderedSheets"] == sheets
 }
 
 fn editable_body(doc: &Document) -> Result<Book> {
@@ -248,6 +344,38 @@ pub fn validate(text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manuscript_orientation_survives_loss_of_panel_ranges() {
+        let mut book = Book::new("縦");
+        book.setup.vertical = true;
+        let (w, h) = book.setup.dimensions();
+        orient_manuscript(&mut book, w, h);
+        orient_manuscript(&mut book, h, w + 10.);
+        assert!(!book.setup.landscape);
+        orient_manuscript(&mut book, h, w);
+        orient_manuscript(&mut book, h, w);
+        assert_eq!(book.setup.paper_mm100(), [29700, 21000]);
+    }
+
+    #[test]
+    fn paired_plan_requires_agreement_with_both_counts() {
+        let mut plan = serde_json::json!({
+            "basis": "vertical-manuscript", "panelsPerSheet": 2,
+            "panelCount": 5, "renderedSheets": 3, "decoded": false
+        });
+        assert!(paired_plan(&plan, 5, 3));
+        assert!(!paired_plan(&plan, 6, 3));
+        assert!(!paired_plan(&plan, 5, 5));
+        assert!(!paired_plan(&serde_json::Value::Null, 5, 3));
+        plan["basis"] = "horizontal-flow".into();
+        plan["panelCount"] = 2.into();
+        plan["renderedSheets"] = 1.into();
+        assert!(paired_plan(&plan, 2, 1));
+        plan["basis"] = "other".into();
+        assert!(!paired_plan(&plan, 2, 1));
+    }
+
     #[test]
     fn annotations_follow_model_offsets_and_survive_unrelated_edits() {
         use rjtd_model::{Paragraph, RubyAnnotation, TextRun, UnknownObject, UnknownStyle};

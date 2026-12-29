@@ -26,7 +26,9 @@ In the browser, you can drop a file while the editor is starting. A newer select
 
 The opening senryu, 一姫二太郎, is editable. Only the signature 御眞 carries a ruby reading (みこと). Choose **File → New** for a blank page. **Open** accepts an Ichitaro document, a supported ODT or UTF-8 text. You can also drop a file on the page. Dropping a PNG or JPEG inserts a picture in Edit mode.
 
-In an Ichitaro session, **Original** renders the imported document. **Edit** and **Preview** share a fresh, editable layout. The first **Save** of an opened JTD asks for confirmation. **Save as** requires a fresh JTD destination. A successful save binds that destination for later direct saves in this session. An unchanged document can be copied byte for byte. After a successful JTD write, Original shows the saved file and Undo can still restore the previous text.
+In an Ichitaro session, **Original** renders the imported document. **Edit** and **Preview** share the layout of your draft. When Nihime can match the text to its saved positions, it keeps the original paper size, blank sheets and line placement. Changes to the paragraph structure or text that no longer fits can cause the draft to reflow. The first **Save** of an opened JTD asks for confirmation. **Save as** requires a fresh JTD destination. A successful save binds that destination for later direct saves in this session. An unchanged document can be copied byte for byte. After a successful JTD write, Original shows the saved file and Undo can still restore the previous text.
+
+For a document with two pages on each sheet, the page indicator shows both page numbers. For example, **1–2 / 5** means the first two of five pages are visible on one sheet. Click the indicator or press **Alt+G** to go to a page. In vertical writing, the first page is on the right. A PDF of this example contains three sheets.
 
 The opening sample starts as **一姫二太郎.jtd**. New documents also default to JTD. Preserve a copy until you have verified the result in Ichitaro.
 
@@ -49,7 +51,7 @@ Undo history keeps up to 128 changes within a 24 MiB budget, retaining the lates
 
 ## Saving a formatted JTD
 
-Use **Save** on a new document, a UTF-8 text file or a JTD. For JTT and JTTC templates, the confirmation describes a **new** JTD based on the editable content. Unrecognized template objects stay in the template. The source path is never used as the destination. When working in ODT, choose **File → Save as JTD…** to create a JTD. Later saves use the chosen file. Nihime reopens the bytes in memory and compares the text, character runs, paragraphs, page settings, annotations and objects with the draft. If they differ, it stops before replacing the file. An ODT save is a separate, explicit action.
+Use **Save** on a new document, a UTF-8 text file or a JTD. For JTT and JTTC templates, the confirmation describes a **new** JTD based on the editable content. The new JTD does not carry over unrecognized template objects or the setting that places two pages on one sheet. Nihime warns you when it recognizes this setting. The source path is never used as the destination. When working in ODT, choose **File → Save as JTD…** to create a JTD. Later saves use the chosen file. Nihime reopens the bytes in memory and compares the text, character runs, paragraphs, page settings, annotations and objects with the draft. If they differ, it stops before replacing the file. An ODT save is a separate, explicit action.
 
 | Area | What the JTD writer handles |
 | --- | --- |
@@ -63,6 +65,8 @@ Use **Save** on a new document, a UTF-8 text file or a JTD. For JTT and JTTC tem
 | Links and fields | Web links with stored labels and recognized page-number caches. Field values stay as saved. Hidden properties can prevent removing a link. |
 
 The available operations depend on the source. A document that can be reproduced byte for byte by the writer opens in **Edit**. **Original** uses a separate, read-only layout of the saved content. Other JTD files open in **Original**. The writer retains their unrelated streams and can refuse structural changes to preserve unrecognized records. Existing CFB files with different controls, mixed sections or cached text may support a smaller set of edits. Stored preview images and search data can stay out of date.
+
+If Ichitaro Viewer cannot open a file created by Nihime 0.0.1, keep the file and try opening it in Nihime. **Save as** without an edit can copy the original bytes unchanged. For a supported document, make a text correction, save to a new JTD and check that copy in the viewer before relying on it.
 
 The [development record](development.md) lists features outside the observed JTD structures. Existing drawings, sections and other protected data can remain visible. A successful preview or ODT export does not prove that a JTD save will succeed.
 
@@ -99,7 +103,7 @@ Press **F8** to open **Navigator**. Left and right switch tabs. Use the arrow ke
 
 The source view and the draft have different jobs. The original preserves the input bytes for inspection. The importer matches visible text to source spans, and maps recognized font sizes, emphasis, colors, indentation, line spacing, ruby and running text. It can recover a supported footnote, explicit page breaks, a matched section schedule, and supported grids, pictures and drawings. The fallback typefaces and the editor's wrapping can shift line or page boundaries. An automatically wrapped line can be carried over as a break in a projected grid.
 
-Table and drawing import requires matching model evidence. A missing rule hides an edge while keeping the two cell values separate. Verified PNG and JPEG frames can be placed automatically. Other recognized PNG and JPEG payloads can be inserted from **Objects**. Stored equation characters are editable text. Page and print-date fields in the body retain their saved values. Original bookmarks, generated numbering and table-of-contents data are not regenerated. Unrecognized records remain in the original file.
+Table and drawing import requires matching model evidence. A missing rule hides an edge while keeping the two cell values separate. Verified PNG and JPEG frames can be placed automatically. Other recognized PNG and JPEG payloads can be inserted from **Objects**. A poster, diagram or formula can appear as part of the original artwork in the draft. Its graphic elements are read-only. To work with recognized equation characters as text, insert them from **Objects**. Page and print-date fields in the body retain their saved values. Original bookmarks, generated numbering and table-of-contents data are not regenerated. Unrecognized records remain in the original file.
 
 **File → Export as** labels the source of each output. Original and edited HTML and Markdown can differ. These are flowing text formats. **Source line breaks · TXT** reads the original text in source order, as in `rjtd cat`. The regular TXT command follows the paragraphs of the current view. Use PDF for paginated output or PNG and SVG for just the current page. Diagnostic JSON describes the original and can include private text and metadata. Desktop users also have **Original PDF · rjtd** for the engine's own PDF output.
 

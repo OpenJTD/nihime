@@ -38,7 +38,7 @@ impl Editor {
                 (file, book, Some(data))
             }
         };
-        let layout = Layout::new(&book)?;
+        let layout = file.edit_layout(&book)?;
         // No part of the previous session is destroyed until decoding and layout succeed.
         let original = file.original.is_some();
         let odt = file.name.to_ascii_lowercase().ends_with(".odt");
@@ -178,7 +178,7 @@ impl Editor {
         let printed = if self.mode == Mode::Original {
             self.source()
         } else {
-            Source::Draft(self.draft.book(), &self.layout)
+            self.file.draft_source(self.draft.book(), &self.layout)
         };
         match fmt {
             Output::Document => nihime::odt::encode(self.draft.book()),
@@ -257,7 +257,7 @@ impl Editor {
                         _ => rjtd_export::to_markdown(doc.document()),
                     }
                 } else {
-                    let Source::Draft(book, _) = printed else {
+                    let (Source::Draft(book, _) | Source::Measured(book, _, _)) = printed else {
                         unreachable!()
                     };
                     if fmt == Output::Text {
@@ -365,7 +365,9 @@ impl Editor {
             if !verified.jtd_source || book != *self.draft.book() {
                 return Err(Problem::SourceCopy);
             }
+            self.layout = verified.edit_layout(&book)?;
             self.file = verified;
+            self.refresh_width();
             self.viewport.original = None;
             self.viewport.original_sizes.clear();
             self.viewport.cache.get_mut().clear();

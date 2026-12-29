@@ -64,12 +64,13 @@ impl Page {
 #[derive(Clone, Copy)]
 pub enum Source<'a> {
     Draft(&'a Book, &'a Layout),
+    Measured(&'a Book, &'a Layout, &'a DocumentCore),
     Original(&'a DocumentCore),
 }
 impl Source<'_> {
     pub fn count(self) -> usize {
         match self {
-            Self::Draft(_, layout) => layout.pages.len(),
+            Self::Draft(_, layout) | Self::Measured(_, layout, _) => layout.pages.len(),
             Self::Original(doc) => doc.page_count() as usize,
         }
     }
@@ -81,7 +82,16 @@ impl Source<'_> {
             return Err(Problem::Page);
         }
         let svg = match self {
-            Self::Draft(book, layout) => sheet_svg(book, layout, index, printing, marks)?,
+            Self::Draft(book, layout) => sheet_svg(book, layout, index, printing, marks, "")?,
+            Self::Measured(book, layout, doc) => {
+                // Edits can create extra sheets beyond the source artwork.
+                let ink = if index < doc.page_count() as usize {
+                    crate::projection::page_ink(doc, index, book)?
+                } else {
+                    String::new()
+                };
+                sheet_svg(book, layout, index, printing, marks, &ink)?
+            }
             Self::Original(doc) => doc
                 .render_page_svg(index as u32)
                 .map_err(|_| Problem::Page)?,
@@ -295,12 +305,14 @@ fn sheet_svg(
     index: usize,
     printing: bool,
     marks: bool,
+    ink: &str,
 ) -> Result<String> {
     let sheet = &layout.pages[index];
     let (w, h) = (sheet.width, sheet.height);
     let mut out = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="white"/>"#
     );
+    out.push_str(ink);
     for cell in &sheet.grid {
         let (x, y, w, h) = sheet.physical(cell.x, cell.y, cell.w, cell.h);
         if let Some(rule) = cell.rule {
@@ -497,9 +509,13 @@ fn write_line(
     };
     let max_em = stops[..stops.len() - 1]
         .iter()
-        .map(|p| pixels(book.style(p.byte)))
+        .map(|p| line.em(book.style(p.byte)))
         .fold(0.0f32, f32::max);
-    let y = line.center() + max_em * 0.35;
+    let y = if line.source_em.is_some() {
+        line.top + max_em
+    } else {
+        line.center() + max_em * 0.35
+    };
     for ruby in book.readings(line.start()..line.end()) {
         let a = ruby.base.start.max(line.start());
         let z = ruby.base.end.min(line.end());
@@ -531,7 +547,7 @@ fn write_line(
         let last = stops.partition_point(|s| s.byte < z);
         let em = stops[first..last]
             .iter()
-            .map(|s| pixels(book.style(s.byte)))
+            .map(|s| line.em(book.style(s.byte)))
             .fold(0.0f32, f32::max);
         let color = book.ruby_color(ruby);
         let offset = if ruby.below {
@@ -582,7 +598,7 @@ fn write_line(
                 &book.text[stops[start].byte..stops[i].byte],
                 (stops[start].x, line.center()),
                 stops[i].x - stops[start].x,
-                pixels(style),
+                line.em(style),
                 false,
             );
             continue;
@@ -597,7 +613,7 @@ fn write_line(
         }
         loop {
             let gap = stops[i + 1].x - stops[i].x;
-            let expanded = (gap - style.family.advance(at(i).1, pixels(style))).abs() > 0.05;
+            let expanded = (gap - style.family.advance(at(i).1, line.em(style))).abs() > 0.05;
             i += 1;
             if expanded || style.emphasis || i + 1 >= stops.len() {
                 break;
@@ -608,7 +624,32 @@ fn write_line(
             }
         }
         let text = &book.text[stops[start].byte..stops[i].byte];
-        span(out, outline, text, style, stops[start].x, stops[i].x, y);
+        let gap = stops[i].x - stops[start].x;
+        let em = line.em(style);
+        // A substituted font may be wider than a measured half-width cell.
+        // Constrain the glyph, leaving the next caret at its measured origin.
+        let scale = if line.source_em.is_some() {
+            let natural = text
+                .chars()
+                .map(|c| style.family.advance(c, em))
+                .sum::<f32>();
+            if natural > gap + 0.05 && gap > 0. {
+                gap / natural
+            } else {
+                1.
+            }
+        } else {
+            1.
+        };
+        span(
+            out,
+            outline,
+            text,
+            style,
+            stops[start].x..stops[i].x,
+            (y, em),
+            scale,
+        );
     }
 }
 fn span(
@@ -616,14 +657,15 @@ fn span(
     outline: &mut Option<String>,
     text: &str,
     s: Style,
-    x: f32,
-    end: f32,
-    y: f32,
+    range: std::ops::Range<f32>,
+    (y, em): (f32, f32),
+    scale: f32,
 ) {
+    let std::ops::Range { start: x, end } = range;
     let (y, em) = match s.script {
-        Script::Normal => (y, pixels(s)),
-        Script::Super => (y - pixels(s) * 0.38, pixels(s) * 0.65),
-        Script::Sub => (y + pixels(s) * 0.16, pixels(s) * 0.65),
+        Script::Normal => (y, em),
+        Script::Super => (y - em * 0.38, em * 0.65),
+        Script::Sub => (y + em * 0.16, em * 0.65),
     };
     let color = s.color;
     let face = quick_xml::escape::escape(s.family.name());
@@ -643,8 +685,10 @@ fn span(
         r#"<text x="{x}" y="{y}" xml:space="preserve" font-family="{face}" font-size="{em}""#
     )
     .unwrap();
-    if s.italic {
-        write!(out, r#" transform="matrix(1 0 -0.2 1 {} 0)""#, y * 0.2).unwrap();
+    if s.italic || scale != 1. {
+        let shear = if s.italic { -0.2 } else { 0. };
+        let dx = x * (1. - scale) - shear * y;
+        write!(out, r#" transform="matrix({scale} 0 {shear} 1 {dx} 0)""#).unwrap();
     }
     let escaped = quick_xml::escape::escape(text);
     if s.bold {
@@ -760,7 +804,7 @@ mod tests {
                 book.format(0..6, Format::Ink(ink)).unwrap();
                 let layout = Layout::new(&book).unwrap();
                 for printing in [false, true] {
-                    let svg = sheet_svg(&book, &layout, 0, printing, false).unwrap();
+                    let svg = sheet_svg(&book, &layout, 0, printing, false, "").unwrap();
                     let label = svg.split("<text ").find(|s| s.contains('と')).unwrap();
                     assert!(label.contains(&format!("fill=\"#{ink:06x}\"")));
                 }

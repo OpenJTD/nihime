@@ -119,6 +119,12 @@ pub enum Paper {
 }
 
 impl Paper {
+    // JTD accepts sides down to 50 mm. Keep the existing upper bound for
+    // imported paper, including ODT. The JTD writer checks its own ceiling.
+    pub(crate) fn supports_size(w: u32, h: u32) -> bool {
+        (5000..=60000).contains(&w) && (5000..=60000).contains(&h)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::A4 => "A4",
@@ -176,7 +182,7 @@ impl Setup {
             (29700, 42000) => Paper::A3,
             (18200, 25700) => Paper::B5,
             (21590, 27940) => Paper::Letter,
-            (12000..=60000, 12000..=60000) => Paper::Custom(a as u16, b as u16),
+            _ if Paper::supports_size(a, b) => Paper::Custom(a as u16, b as u16),
             _ => return,
         };
         self.landscape = w > h;
@@ -760,8 +766,8 @@ impl Book {
             }
         }
         if self.paragraphs.iter().any(|p| {
-            p.paper.is_some_and(|size| {
-                p.before != Break::Page || !size.iter().all(|v| (12000..=60000).contains(v))
+            p.paper.is_some_and(|[w, h]| {
+                p.before != Break::Page || !Paper::supports_size(w.into(), h.into())
             })
         }) {
             return Err(Problem::Page);
@@ -773,7 +779,7 @@ impl Book {
             || !(1..=3).contains(&self.setup.columns)
             || !(5..=60).contains(&self.setup.margin)
             || !self.setup.mm100().iter().all(|v| (500..=6000).contains(v))
-            || matches!(self.setup.paper, Paper::Custom(w,h) if w < 12000 || h > 60000 || w > h)
+            || matches!(self.setup.paper, Paper::Custom(w,h) if w > h || !Paper::supports_size(w.into(), h.into()))
         {
             return Err(Problem::Input);
         }

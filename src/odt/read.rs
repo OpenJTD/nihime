@@ -378,7 +378,7 @@ fn parse(bytes: &[u8], state: &mut State, archive: &mut Archive<'_>) -> Result<(
                             mm100(&attr(&e, "fo:page-width")),
                             mm100(&attr(&e, "fo:page-height")),
                         ];
-                        if size.iter().all(|v| (12000..=60000).contains(v)) {
+                        if Paper::supports_size(size[0].into(), size[1].into()) {
                             state.papers.insert(layout_name.clone(), size);
                         }
                         if !main_layout {

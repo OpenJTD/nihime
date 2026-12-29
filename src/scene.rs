@@ -2,14 +2,15 @@
 use super::{Editor, Mode, Zoom};
 use iced::{Point, Rectangle, Size, Vector};
 use nihime::{
-    layout::{Layout, pixels},
+    layout::{Layout, Line, Sheet},
     locale::Result,
     render::Page,
 };
 use std::cell::RefCell;
 
 pub struct Viewport {
-    pub page_hint: Option<usize>,
+    /// Requested sheet and whether the second face was selected.
+    pub page_hint: Option<(usize, bool)>,
     pub size: Size,
     pub zoom: Zoom,
     pub pages: u8,
@@ -183,7 +184,7 @@ impl Scene {
         let Some(line) = editor.visible_layout().pages[page].lines.get(row) else {
             return p;
         };
-        let h = pixels(editor.draft.style()).min(line.height).max(6.);
+        let h = line.em(editor.draft.style()).min(line.height).max(4.);
         let (x, y, w, h) = editor.visible_layout().pages[page].physical(
             line.x(byte),
             line.center() - h * 0.5,
@@ -245,6 +246,16 @@ impl Scene {
         })
     }
 }
+fn second_face(sheet: &Sheet, line: &Line) -> bool {
+    // The block axis of vertical text already starts at the right edge.
+    let from_start = if sheet.vertical {
+        line.center()
+    } else {
+        line.stops[0].x
+    };
+    from_start >= sheet.width / 2.
+}
+
 impl Editor {
     pub fn visible_layout(&self) -> &Layout {
         self.reflow.as_ref().unwrap_or(&self.layout)
@@ -252,6 +263,10 @@ impl Editor {
     pub fn refresh_width(&mut self) {
         let view = &self.viewport;
         let on = self.mode == Mode::Edit
+            && !matches!(
+                self.file.draft_source(self.draft.book(), &self.layout),
+                nihime::render::Source::Measured(..)
+            )
             && view.size.width < 620.
             && view.pages == 1
             && view.zoom == Zoom::Auto
@@ -293,7 +308,7 @@ impl Editor {
     }
     pub fn active_page(&self) -> usize {
         let scene = self.scene();
-        if let Some(n) = self.viewport.page_hint.filter(|&p| p < scene.count) {
+        if let Some((n, _)) = self.viewport.page_hint.filter(|&(p, _)| p < scene.count) {
             let frame = scene.paper(n);
             if frame.y < scene.size.height && frame.y + frame.height > 0. {
                 return n;
@@ -308,6 +323,66 @@ impl Editor {
         }
         scene.first()
     }
+    /// Only the navigation control uses logical numbers. Scrolling and the
+    /// display list, including PDF export, continue to address sheets.
+    pub fn paired_pages(&self) -> Option<usize> {
+        if self.mode == Mode::Original {
+            self.file.original_paired_pages
+        } else {
+            self.visible_layout().paired_pages
+        }
+    }
+
+    pub fn first_page_number(&self) -> usize {
+        let per_sheet = if self.paired_pages().is_some() { 2 } else { 1 };
+        self.active_page() * per_sheet + 1
+    }
+
+    pub fn caret_face(&self, index: usize) -> Option<bool> {
+        let layout = self.visible_layout();
+        let (page, row) = layout.locate(self.draft.focus());
+        if page != index {
+            return None;
+        }
+        let sheet = &layout.pages[page];
+        let line = sheet.lines.get(row)?;
+        Some(layout.paired_pages.is_some() && second_face(sheet, line))
+    }
+
+    pub fn current_second_face(&self, index: usize) -> bool {
+        self.paired_pages().is_some_and(|n| 2 * index + 1 < n)
+            && self
+                .viewport
+                .page_hint
+                .filter(|&(sheet, _)| sheet == index)
+                .map(|(_, second)| second)
+                .or_else(|| self.caret_face(index))
+                .unwrap_or(false)
+    }
+
+    pub fn page_label(&self) -> String {
+        let start = self.first_page_number();
+        let source = self.source();
+        match self.paired_pages() {
+            Some(n) if start < n => format!("{start}–{} / {n}", start + 1),
+            Some(n) => format!("{start} / {n}"),
+            None => format!("{start} / {}", source.count()),
+        }
+    }
+
+    pub fn go_to_number(&mut self, n: usize) -> Result<()> {
+        let source = self.source();
+        let paired = self.paired_pages();
+        if n == 0 || n > paired.unwrap_or_else(|| source.count()) {
+            return Err(nihime::locale::Problem::Page);
+        }
+        if paired.is_some() {
+            self.go_face((n - 1) / 2, n.is_multiple_of(2));
+        } else {
+            self.go(n - 1);
+        }
+        Ok(())
+    }
     pub fn reveal(&mut self) {
         self.viewport.page_hint = None;
         let scene = self.scene();
@@ -318,14 +393,46 @@ impl Editor {
         };
     }
     pub fn go(&mut self, index: usize) {
+        self.go_face(index, false);
+    }
+
+    /// Place the leading edge of the requested face in the viewport. A
+    /// vertical manuscript starts on the right, including its odd last page.
+    pub fn sheet_origin(&self, scene: &Scene, index: usize) -> Vector {
+        let mut dest = scene.at_page(index);
+        if self.paired_pages().is_some() && scene.limit.x > 0. {
+            let page = scene.paper(index);
+            let vertical = self.visible_layout().vertical;
+            let right = vertical ^ self.current_second_face(index);
+            let x = page.x + scene.offset.x + if right { page.width / 2. } else { 0. };
+            dest.x = if vertical {
+                x + page.width / 2. + scene.gap - scene.size.width
+            } else {
+                x - scene.gap
+            };
+        }
+        scene.clamp(dest)
+    }
+
+    pub fn go_face(&mut self, index: usize, second: bool) {
         let scene = self.scene();
         let n = index.min(scene.count.saturating_sub(1));
-        self.viewport.page_hint = Some(n);
-        self.viewport.offset = scene.at_page(n);
-        if self.mode == Mode::Edit
-            && let Some(top) = self.visible_layout().pages[n].lines.first()
-        {
-            self.draft.select(top.start(), top.start());
+        let paired = self.paired_pages().is_some();
+        self.viewport.page_hint = Some((n, paired && second));
+        self.viewport.offset = self.sheet_origin(&scene, n);
+        if self.mode == Mode::Edit {
+            let sheet = &self.visible_layout().pages[n];
+            let top = sheet
+                .lines
+                .iter()
+                .find(|line| !paired || second_face(sheet, line) == second);
+            if let Some(top) = top {
+                self.draft.select(top.start(), top.start());
+                if scene.limit.x > 0. {
+                    let scene = self.scene();
+                    self.viewport.offset.x = scene.scroll_into_view(scene.caret(self)).x;
+                }
+            }
         }
     }
     pub fn set_zoom(&mut self, zoom: Zoom, pages: u8) {
@@ -338,7 +445,7 @@ impl Editor {
         self.refresh_width();
         self.viewport.cache.get_mut().clear();
         let scene = self.scene();
-        let mut dest = scene.at_page(from);
+        let mut dest = self.sheet_origin(&scene, from);
         if !matches!(zoom, Zoom::Page) {
             dest.y += proportion * (scene.paper(from).height + scene.gap);
         }

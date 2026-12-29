@@ -8,6 +8,10 @@ use crate::{
 use std::{collections::HashMap, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
+mod imported;
+mod measured;
+pub(crate) use imported::Imported;
+
 const GAP: f32 = 6. * 96. / 25.4;
 // The editor holds all sheets and caret positions at once. Limit their
 // memory cost rather than rejecting a long document by page count.
@@ -45,8 +49,14 @@ pub struct Line {
     pub below_space: f32,
     pub emphasis_space: f32,
     pub bullet: Option<String>,
+    /// Paint size for a measured source row. It is independent of the
+    /// authored font setting, which can be unknown or a different size.
+    pub source_em: Option<f32>,
 }
 impl Line {
+    pub fn em(&self, style: Style) -> f32 {
+        self.source_em.unwrap_or_else(|| pixels(style))
+    }
     pub fn center(&self) -> f32 {
         self.top + (self.height + self.reading_space + self.emphasis_space - self.below_space) * 0.5
     }
@@ -167,6 +177,9 @@ impl Sheet {
 }
 #[derive(Debug)]
 pub struct Layout {
+    pub(crate) measured: bool,
+    /// Present only while the editor is using the recorded two-up sheet.
+    pub paired_pages: Option<usize>,
     pub vertical: bool,
     pub width: f32,
     pub height: f32,
@@ -181,6 +194,20 @@ impl Layout {
         self.pages[0].physical(x, y, w, h)
     }
     pub fn hit(&self, page: usize, x: f32, y: f32) -> usize {
+        if self.pages[page].lines.is_empty() {
+            return self.pages[page + 1..]
+                .iter()
+                .find_map(|s| s.lines.first())
+                .map(Line::start)
+                .or_else(|| {
+                    self.pages[..page]
+                        .iter()
+                        .rev()
+                        .find_map(|s| s.lines.last())
+                        .map(Line::end)
+                })
+                .unwrap_or(0);
+        }
         let (inline, block) = if self.vertical {
             (y, self.pages[page].width - x)
         } else {
@@ -190,6 +217,28 @@ impl Layout {
     }
     pub fn new(book: &Book) -> Result<Self> {
         Builder::new(book).build()
+    }
+    pub(crate) fn for_edit(book: &Book, source: Option<&Imported>) -> Result<Self> {
+        if let Some(Imported::Rows(rows)) = source
+            && let Some(layout) = rows.layout(book)?
+        {
+            return Ok(layout);
+        }
+        let mut builder = Builder::new(book);
+        if let Some(Imported::Poster(setup)) = source
+            && book.setup.dimensions() == setup.dimensions()
+        {
+            // The poster is independent of the draft's text. Keep its
+            // artwork on the first sheet while the user types over it.
+            builder.layout.measured = true;
+        }
+        if let Some(Imported::Grid(g)) = source
+            && g.matches(book)
+        {
+            builder.layout.measured = true;
+            builder.grid = Some(*g);
+        }
+        builder.build()
     }
     /// Narrow editing only. Do not modify the paper or pagination used by export.
     pub fn fit_text(book: &Book, width: f32) -> Result<Self> {
@@ -231,7 +280,7 @@ impl Layout {
                             .pages
                             .get(p)
                             .and_then(|s| s.lines.get(i + 1))
-                            .or_else(|| self.pages.get(p + 1).and_then(|s| s.lines.first()))
+                            .or_else(|| self.pages[p + 1..].iter().find_map(|s| s.lines.first()))
                             .is_some_and(|next| next.start() == byte)
                     {
                         continue;
@@ -253,11 +302,11 @@ impl Layout {
         let target = if down {
             lines
                 .get(i + 1)
-                .or_else(|| self.pages.get(p + 1)?.lines.first())
+                .or_else(|| self.pages[p + 1..].iter().find_map(|s| s.lines.first()))
         } else if i > 0 {
             lines.get(i - 1)
         } else {
-            p.checked_sub(1).and_then(|n| self.pages[n].lines.last())
+            self.pages[..p].iter().rev().find_map(|s| s.lines.last())
         };
         target.map_or(byte, |l| l.at(x))
     }
@@ -290,6 +339,7 @@ impl FrameRect {
 }
 struct Builder<'a> {
     doc: &'a Book,
+    grid: Option<imported::Grid>,
     reflow: bool,
     layout: Layout,
     margin: f32,
@@ -316,8 +366,11 @@ impl<'a> Builder<'a> {
         let (inline, block) = if doc.setup.vertical { (h, w) } else { (w, h) };
         Self {
             doc,
+            grid: None,
             reflow: false,
             layout: Layout {
+                measured: false,
+                paired_pages: None,
                 vertical: doc.setup.vertical,
                 width: w,
                 height: h,
@@ -743,6 +796,23 @@ impl<'a> Builder<'a> {
                 0.
             };
             let mut extent = p.height(h);
+            let mut source_em = None;
+            if let Some(g) = self.grid
+                && p.pitch.is_none()
+                && p.leading == Para::default().leading
+            {
+                extent = g.pitch.max(h);
+                // Fixed rows place the baseline one em from the row top.
+                // Mixed sizes and annotations still need the usual spacing.
+                if h <= g.pitch
+                    && reading_space + below_space + emphasis_space == 0.
+                    && stops[..last]
+                        .iter()
+                        .all(|s| pixels(self.doc.style(s.byte)) == h)
+                {
+                    source_em = Some(h);
+                }
+            }
             if let Some(f) = frame
                 && f.flow == Placement::Inline
                 && text[start..next].contains('\u{fffc}')
@@ -764,6 +834,7 @@ impl<'a> Builder<'a> {
                 emphasis_space,
                 stops,
                 bullet: None,
+                source_em,
             });
             if next == text.len() {
                 break;
@@ -889,7 +960,11 @@ impl<'a> Builder<'a> {
         columns: usize,
         head: bool,
     ) -> Result<usize> {
-        let width = self.width / columns as f32;
+        let (width, pad_x, pad_y) = self
+            .grid
+            .map_or((self.width / columns as f32, PAD, PAD), |g| {
+                (self.width * g.column, self.width * g.inset, 0.)
+            });
         if width < 19. {
             return Err(Problem::Page);
         }
@@ -918,14 +993,14 @@ impl<'a> Builder<'a> {
                 };
                 end = end.max(row + rows);
                 let w = cols as f32 * width;
-                let wrapped = self.wrap(r, w - 2. * PAD, p, p.alignment(col))?;
-                let need = wrapped.iter().map(|l| l.height).sum::<f32>() + 2. * PAD;
+                let wrapped = self.wrap(r, w - 2. * pad_x, p, p.alignment(col))?;
+                let need = wrapped.iter().map(|l| l.height).sum::<f32>() + 2. * pad_y;
                 if rows == 1 {
                     min = min.max(need);
                 }
                 content.push((row - first, col, w, rows, need, wrapped));
             }
-            heights.push(min.max(2. * PAD));
+            heights.push(min.max(2. * pad_y));
         }
         for &(offset, _, _, rows, need, _) in &content {
             let span = &mut heights[offset..offset + rows];
@@ -939,7 +1014,16 @@ impl<'a> Builder<'a> {
         for (offset, col, w, rows, _, wrapped) in content {
             let x = self.left() + col as f32 * width;
             let y = self.y + heights[..offset].iter().sum::<f32>();
-            let rule = self.doc.paragraphs[first + offset].rules.get(col).copied();
+            let rule = self.doc.paragraphs[first + offset]
+                .rules
+                .get(col)
+                .copied()
+                .or_else(|| {
+                    self.grid.map(|_| CellRule {
+                        edges: 0,
+                        ..Default::default()
+                    })
+                });
             self.current().grid.push(Border {
                 x,
                 y,
@@ -948,10 +1032,10 @@ impl<'a> Builder<'a> {
                 head: head && offset == 0,
                 rule,
             });
-            let mut top = y + PAD;
+            let mut top = y + pad_y;
             for line in wrapped {
                 let h = line.height;
-                self.place(line, x + PAD, top);
+                self.place(line, x + pad_x, top);
                 top += h;
             }
         }

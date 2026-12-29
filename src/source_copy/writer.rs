@@ -1181,6 +1181,8 @@ mod tests {
         for (paper, landscape, vertical) in [
             (Paper::A3, true, false),
             (Paper::B5, false, true),
+            (Paper::Custom(10500, 14800), false, true),
+            (Paper::Custom(10500, 17900), true, false),
             (Paper::Custom(18000, 25000), true, true),
             (Paper::Letter, false, false),
         ] {

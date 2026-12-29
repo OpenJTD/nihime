@@ -739,11 +739,20 @@ impl Editor {
                     self.paragraph(warning,13.).color(c.dim)
                 ].spacing(10);
                 if self.file.original.is_some() && !self.file.jtd_source {
-                    details=details.push(self.paragraph(l.t(
-                        "편집 화면의 내용으로 새 JTD를 만듭니다. 해석되지 않은 원본 개체는 옮겨지지 않습니다.",
-                        "Creates a new JTD from the editable content. Unrecognized template objects stay in the original.",
-                        "編集画面の内容から新しい JTD を作成します。未解読のオブジェクトは原本にのみ残ります。"
-                    ),13.).color(c.dim));
+                    let template = if self.file.original_paired_pages.is_some() {
+                        l.t(
+                            "편집한 내용으로 새 JTD를 만듭니다. 한 장에 두 쪽을 배치하는 설정과 해석되지 않은 개체는 원본 서식 파일에만 남습니다.",
+                            "The new JTD keeps your edits. Only the original template keeps the two-pages-per-sheet layout and unrecognized objects.",
+                            "編集内容を新しい JTD に保存します。2ページを1枚にまとめる設定と未解読のオブジェクトは元のテンプレートにのみ残ります。"
+                        )
+                    } else {
+                        l.t(
+                            "편집 화면의 내용으로 새 JTD를 만듭니다. 해석되지 않은 원본 개체는 옮겨지지 않습니다.",
+                            "Creates a new JTD from the editable content. Unrecognized template objects stay in the original.",
+                            "編集画面の内容から新しい JTD を作成します。未解読のオブジェクトは原本にのみ残ります。"
+                        )
+                    };
+                    details=details.push(self.paragraph(template,13.).color(c.dim));
                 } else if self.file.original.is_some() {
                     details=details.push(self.paragraph(l.t("원본의 메타데이터와 이전 쪽 배치가 남을 수 있습니다.","Original metadata and cached page layout may remain.","元のメタデータと保存時のレイアウトが残ることがあります。"),13.).color(c.dim));
                 }
