@@ -243,6 +243,24 @@ fn offscreen_editor() {
     let size = Size::new(w as f32, h as f32);
     let _ = app.update(Message::Size(size));
     match sample.as_str() {
+        "imported" | "importededit" | "importedpreview" => {
+            let file = std::env::var_os("OPENJTD_SAMPLE").unwrap();
+            let _ = app
+                .perform(Pending::File(Loaded {
+                    name: "Sample.jtd".into(),
+                    bytes: std::fs::read(file).unwrap().into(),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    path: None,
+                }))
+                .unwrap();
+            let mode = match sample.as_str() {
+                "importededit" => Mode::Edit,
+                "importedpreview" => Mode::Preview,
+                _ => Mode::Original,
+            };
+            app.set_mode(mode).unwrap();
+            app.set_zoom(Zoom::Page, 1);
+        }
         "writing" | "navigator" | "typesetting" | "verticaljtd" => {
             let mut d = Draft::new(
                 "春の散歩道\n\n三月の終わり、京都の小さな町を歩きました。\n川沿いの桜は、もうすぐ満開です。橋の向こうから\n自転車のベルが聞こえ、花びらが一枚、水面に落ちました。\n\n駅前の喫茶店は、朝の10時に開きます。\n次の休日には、ここで手紙を書こうと思います。\n\n　四月二日　　京都にて",

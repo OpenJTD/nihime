@@ -6,6 +6,8 @@ use rjtd_model::{Document, DocumentCore};
 pub(crate) enum Imported {
     Grid(Grid),
     Rows(Box<measured::Rows>),
+    Recorded(Box<recorded::Plan>),
+    Image(Box<recorded::ImageLine>),
     Poster(Setup),
 }
 
@@ -27,9 +29,13 @@ impl Imported {
         {
             return Some(Self::Poster(book.setup));
         }
+        if let Some(image) = recorded::ImageLine::read(core, book) {
+            return Some(Self::Image(Box::new(image)));
+        }
         Grid::read(doc, book)
             .map(Self::Grid)
             .or_else(|| measured::Rows::read(core, book, paired).map(|r| Self::Rows(Box::new(r))))
+            .or_else(|| recorded::Plan::read(core, book).map(|p| Self::Recorded(Box::new(p))))
     }
 }
 

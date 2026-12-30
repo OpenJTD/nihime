@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod imported;
 mod measured;
+mod recorded;
 pub(crate) use imported::Imported;
 
 const GAP: f32 = 6. * 96. / 25.4;
@@ -52,6 +53,10 @@ pub struct Line {
     /// Paint size for a measured source row. It is independent of the
     /// authored font setting, which can be unknown or a different size.
     pub source_em: Option<f32>,
+    /// Display-only choices for an unmodified source run. Script placement
+    /// can already be included in the source baseline and em.
+    pub(crate) source_face: Option<Family>,
+    pub(crate) positioned_script: bool,
 }
 impl Line {
     pub fn em(&self, style: Style) -> f32 {
@@ -224,6 +229,11 @@ impl Layout {
         {
             return Ok(layout);
         }
+        if let Some(Imported::Recorded(plan)) = source
+            && let Some(layout) = plan.layout(book)?
+        {
+            return Ok(layout);
+        }
         let mut builder = Builder::new(book);
         if let Some(Imported::Poster(setup)) = source
             && book.setup.dimensions() == setup.dimensions()
@@ -238,7 +248,11 @@ impl Layout {
             builder.layout.measured = true;
             builder.grid = Some(*g);
         }
-        builder.build()
+        let mut layout = builder.build()?;
+        if let Some(Imported::Image(line)) = source {
+            line.apply(book, &mut layout);
+        }
+        Ok(layout)
     }
     /// Narrow editing only. Do not modify the paper or pagination used by export.
     pub fn fit_text(book: &Book, width: f32) -> Result<Self> {
@@ -835,6 +849,8 @@ impl<'a> Builder<'a> {
                 stops,
                 bullet: None,
                 source_em,
+                source_face: None,
+                positioned_script: false,
             });
             if next == text.len() {
                 break;

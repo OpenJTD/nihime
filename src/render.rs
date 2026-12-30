@@ -1,4 +1,5 @@
 //! One display list for the editable page, print preview and vector PDF.
+use crate::projection::{PageInk, running_text};
 use crate::{
     book::{Book, Combine, Family, Primitive, Script, Shape, Style},
     layout::{Layout, Line, Sheet, pixels, sideways},
@@ -82,13 +83,15 @@ impl Source<'_> {
             return Err(Problem::Page);
         }
         let svg = match self {
-            Self::Draft(book, layout) => sheet_svg(book, layout, index, printing, marks, "")?,
+            Self::Draft(book, layout) => {
+                sheet_svg(book, layout, index, printing, marks, &PageInk::default())?
+            }
             Self::Measured(book, layout, doc) => {
                 // Edits can create extra sheets beyond the source artwork.
                 let ink = if index < doc.page_count() as usize {
                     crate::projection::page_ink(doc, index, book)?
                 } else {
-                    String::new()
+                    PageInk::default()
                 };
                 sheet_svg(book, layout, index, printing, marks, &ink)?
             }
@@ -305,14 +308,14 @@ fn sheet_svg(
     index: usize,
     printing: bool,
     marks: bool,
-    ink: &str,
+    ink: &PageInk,
 ) -> Result<String> {
     let sheet = &layout.pages[index];
     let (w, h) = (sheet.width, sheet.height);
     let mut out = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="white"/>"#
     );
-    out.push_str(ink);
+    out.push_str(&ink.svg);
     for cell in &sheet.grid {
         let (x, y, w, h) = sheet.physical(cell.x, cell.y, cell.w, cell.h);
         if let Some(rule) = cell.rule {
@@ -342,16 +345,9 @@ fn sheet_svg(
         }
     }
     let [left, right, top, bottom] = layout.edges;
-    let show = index != 0 || !book.setup.hide_first;
-    let (header, footer) = if !show {
-        ("", "")
-    } else if index % 2 == 1 && book.setup.facing {
-        (book.even_header.as_str(), book.even_footer.as_str())
-    } else {
-        (book.header.as_str(), book.footer.as_str())
-    };
+    let (header, footer, numbers) = running_text(book, index);
     let footer_y = h - bottom * 0.5 + 3.;
-    if show && book.setup.numbers {
+    if numbers && !ink.number {
         let (x, align) = if footer.is_empty() {
             (w / 2., "middle")
         } else {
@@ -359,14 +355,18 @@ fn sheet_svg(
         };
         write!(out,r##"<text x="{x}" y="{footer_y}" font-size="12" text-anchor="{align}" fill="#455756">{}</text>"##,index+1).unwrap();
     }
-    running(&mut out, header, left, top * 0.5 + 4., w - left - right);
-    running(
-        &mut out,
-        footer,
-        left,
-        footer_y,
-        w - left - right - if book.setup.numbers { 38. } else { 0. },
-    );
+    if !ink.header {
+        running(&mut out, header, left, top * 0.5 + 4., w - left - right);
+    }
+    if !ink.footer {
+        running(
+            &mut out,
+            footer,
+            left,
+            footer_y,
+            w - left - right - if book.setup.numbers { 38. } else { 0. },
+        );
+    }
     for row in &sheet.notes {
         let extent = if layout.vertical {
             h - top - bottom
@@ -499,6 +499,12 @@ fn write_line(
         let slice = &book.text[a..stops[i + 1].byte];
         let c = slice.chars().next().unwrap();
         let mut s = book.display_style(a);
+        if let Some(family) = line.source_face {
+            s.family = family;
+        }
+        if line.positioned_script {
+            s.script = Script::Normal;
+        }
         let context = if c == ' ' && i > 0 {
             book.text[stops[i - 1].byte..a].chars().next().unwrap_or(c)
         } else {
@@ -804,7 +810,8 @@ mod tests {
                 book.format(0..6, Format::Ink(ink)).unwrap();
                 let layout = Layout::new(&book).unwrap();
                 for printing in [false, true] {
-                    let svg = sheet_svg(&book, &layout, 0, printing, false, "").unwrap();
+                    let svg =
+                        sheet_svg(&book, &layout, 0, printing, false, &PageInk::default()).unwrap();
                     let label = svg.split("<text ").find(|s| s.contains('と')).unwrap();
                     assert!(label.contains(&format!("fill=\"#{ink:06x}\"")));
                 }

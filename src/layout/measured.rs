@@ -49,6 +49,8 @@ fn source_plan(tree: &str, vertical: bool) -> bool {
             Some(
                 "legacy-ruled-sheet-candidate"
                 | "legacy-source-line-candidate"
+                | "mixed-size-heading-reflow-candidate"
+                | "named-paragraph-spacing-candidate"
                 | "indexed-report-row-candidate"
                 | "report-row-reflow-candidate",
             ) if !vertical => known = true,
@@ -81,7 +83,7 @@ pub(crate) struct Rows {
 // Same half-column convention as the model's selection coordinates.
 // Character addressing is independent of UTF-16 source offsets and
 // extended grapheme clusters are never broken into separate caret stops.
-fn units(text: &str) -> usize {
+pub(super) fn units(text: &str) -> usize {
     text.chars()
         .map(|c| match c {
             '\t' => 4,
@@ -89,6 +91,42 @@ fn units(text: &str) -> usize {
             _ => 2,
         })
         .sum()
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn measured(book: &'a Book, pages: usize) -> Self {
+        let mut b = Self::new(book);
+        b.layout.pages = (0..pages)
+            .map(|_| Sheet {
+                width: b.layout.width,
+                height: b.layout.height,
+                vertical: b.layout.vertical,
+                ..Sheet::default()
+            })
+            .collect();
+        b.layout.measured = true;
+        b
+    }
+
+    pub(super) fn measured_line(
+        &mut self,
+        bytes: Range<usize>,
+        top: f32,
+        em: f32,
+    ) -> Result<Option<Line>> {
+        let mut lines = self.wrap(bytes, f32::MAX / 2., &Para::default(), Align::Left)?;
+        if lines.len() != 1 {
+            return Ok(None);
+        }
+        let mut line = lines.remove(0);
+        line.height = em;
+        line.source_em = Some(em);
+        line.reading_space = 0.;
+        line.below_space = 0.;
+        line.emphasis_space = 0.;
+        line.top = top;
+        Ok(Some(line))
+    }
 }
 
 impl Rows {
@@ -311,17 +349,8 @@ impl Rows {
         {
             return Ok(None);
         }
-        let mut b = Builder::new(book);
+        let mut b = Builder::measured(book, self.pages);
         b.layout.paired_pages = self.paired;
-        b.layout.pages = (0..self.pages)
-            .map(|_| Sheet {
-                width: b.layout.width,
-                height: b.layout.height,
-                vertical: b.layout.vertical,
-                ..Sheet::default()
-            })
-            .collect();
-        b.layout.measured = true;
         let mut byte = 0;
         let mut old_byte = 0;
         let mut changed = book.text != src.text;
@@ -371,17 +400,9 @@ impl Rows {
                     return Ok(None);
                 }
             }
-            let mut lines = b.wrap(start..byte, f32::MAX / 2., &Para::default(), Align::Left)?;
-            if lines.len() != 1 {
+            let Some(mut line) = b.measured_line(start..byte, s.top, s.em)? else {
                 return Ok(None);
-            }
-            let mut line = lines.remove(0);
-            line.height = s.em;
-            line.source_em = Some(s.em);
-            line.reading_space = 0.;
-            line.below_space = 0.;
-            line.emphasis_space = 0.;
-            line.top = s.top;
+            };
             let mut at = start;
             let mut columns = 0;
             for stop in &mut line.stops {
@@ -424,7 +445,7 @@ impl Rows {
     }
 }
 
-fn same_metrics(a: &Book, b: &Book) -> bool {
+pub(super) fn same_metrics(a: &Book, b: &Book) -> bool {
     let metrics = |s: Style| (s.size, s.half_point, s.combine, s.tracking);
     // Colour, face or emphasis can split a run without changing its
     // measured advance. Point size, grouping and tracking affect wrapping.
@@ -515,6 +536,21 @@ mod tests {
             layout.pages.last().unwrap().lines.last().unwrap().end(),
             b.text.len()
         );
+    }
+
+    #[test]
+    fn horizontal_headings_and_named_paragraphs_can_share_a_source_page() {
+        let page = r#"{"root":{"ops":[
+            {"type":"textRun","sourceLineBasis":"legacy-source-line-candidate"},
+            {"type":"textRun","sourceLineBasis":"mixed-size-heading-reflow-candidate"},
+            {"type":"textRun","sourceLineBasis":"named-paragraph-spacing-candidate"}
+        ]}}"#;
+        assert!(source_plan(page, false));
+        assert!(!source_plan(page, true));
+        assert!(!source_plan(
+            &page.replace("named-paragraph-spacing-candidate", "unknown"),
+            false
+        ));
     }
 
     #[test]

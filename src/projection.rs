@@ -8,6 +8,7 @@ use quick_xml::{
 };
 use rjtd_model::DocumentCore;
 mod grid;
+pub(crate) use grid::cell_bounds;
 
 pub(crate) fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     let a = e.try_get_attribute(name.as_bytes()).ok()??;
@@ -215,24 +216,48 @@ pub(crate) fn apply(core: &DocumentCore, b: &mut Book) -> Result<()> {
     Ok(())
 }
 
-/// Copy only non-body layers from rjtd's own display list. The page is
-/// generated on demand, so opening a book never expands every page to SVG.
+#[derive(Default)]
+pub(crate) struct PageInk {
+    pub svg: String,
+    pub header: bool,
+    pub footer: bool,
+    pub number: bool,
+}
+
+pub(crate) fn running_text(b: &Book, page: usize) -> (&str, &str, bool) {
+    if page == 0 && b.setup.hide_first {
+        ("", "", false)
+    } else if page % 2 == 1 && b.setup.facing {
+        (&b.even_header, &b.even_footer, b.setup.numbers)
+    } else {
+        (&b.header, &b.footer, b.setup.numbers)
+    }
+}
+
+/// Read only non-body layers from rjtd's display list, one page at a time.
 /// The draft owns all ordinary text and any user-editable running matter.
-pub(crate) fn page_ink(core: &DocumentCore, index: usize, b: &Book) -> Result<String> {
+pub(crate) fn page_ink(core: &DocumentCore, index: usize, b: &Book) -> Result<PageInk> {
     use crate::locale::Problem;
     let svg = core
         .render_page_svg(index as u32)
         .map_err(|_| Problem::Page)?;
-    non_body_layers(&svg, b)
+    // A painted number can exist without an editable /Header profile.
+    // Do not infer a disabled switch from a missing source property.
+    let paint_only_number = !b.setup.numbers
+        && svg.contains(r#"class="rjtd-native-running-pageNumber""#)
+        && core.document().running_text_source_candidate().is_none();
+    non_body_layers(&svg, b, index, paint_only_number)
 }
 
-fn non_body_layers(svg: &str, b: &Book) -> Result<String> {
+fn non_body_layers(svg: &str, b: &Book, index: usize, paint_only_number: bool) -> Result<PageInk> {
     use crate::locale::Problem;
     if svg.len() > 32 * 1024 * 1024 {
         return Err(Problem::TooComplex);
     }
     let mut xml = Reader::from_str(svg);
-    let mut ink = String::new();
+    let mut ink = PageInk::default();
+    let (head, foot, numbers) = running_text(b, index);
+    let show_number = numbers || (paint_only_number && (index != 0 || !b.setup.hide_first));
     let header = b.header.is_empty() && b.even_header.is_empty();
     loop {
         let start = xml.buffer_position() as usize;
@@ -246,18 +271,64 @@ fn non_body_layers(svg: &str, b: &Book) -> Result<String> {
         if open && e.name().as_ref() == b"defs" {
             xml.read_to_end(e.name()).map_err(|_| Problem::Page)?;
             let defs = &svg[start..xml.buffer_position() as usize];
-            if defs.starts_with(r#"<defs><linearGradient id="rjtd-art-"#) {
-                ink.push_str(defs);
+            // A path may refer to paint outside its own element. Keep the
+            // model's local paint definitions, never the original text.
+            if [
+                r#"<defs><linearGradient id="rjtd-art-"#,
+                r#"<defs><linearGradient id="fdm-"#,
+                r#"<defs><radialGradient id="fdm-"#,
+                r#"<defs><pattern id="run-screen-"#,
+            ]
+            .iter()
+            .any(|prefix| defs.starts_with(prefix))
+            {
+                ink.svg.push_str(defs);
             }
             continue;
         }
         let Some(class) = attr(&e, "class") else {
             continue;
         };
+        // Preserve the original anchor, font and page-number decoration
+        // only for a matching live field. Clearing a header must remove it.
+        if open && e.name().as_ref() == b"text" && class.starts_with("rjtd-native-running-") {
+            let body = xml.read_to_end(e.name()).map_err(|_| Problem::Page)?;
+            if attr(&e, "data-source").as_deref() != Some("/Header+DocumentViewStyles") {
+                continue;
+            }
+            let label = &svg[body.start as usize..body.end as usize];
+            let present = match class.as_str() {
+                "rjtd-native-running-header"
+                    if !head.is_empty() && label == quick_xml::escape::escape(head) =>
+                {
+                    &mut ink.header
+                }
+                "rjtd-native-running-footer"
+                    if !foot.is_empty() && label == quick_xml::escape::escape(foot) =>
+                {
+                    &mut ink.footer
+                }
+                "rjtd-native-running-pageNumber"
+                    if show_number
+                        && (label == (index + 1).to_string()
+                            || label == format!("- {} -", index + 1)) =>
+                {
+                    &mut ink.number
+                }
+                _ => continue,
+            };
+            if !*present {
+                *present = true;
+                ink.svg
+                    .push_str(&svg[start..xml.buffer_position() as usize]);
+            }
+            continue;
+        }
         let keep = match (e.name().as_ref(), class.as_str()) {
             (
                 b"g",
                 "rjtd-native-rule-borders"
+                | "rjtd-native-control-table-border"
                 | "rjtd-poster"
                 | "rjtd-document-text-sparse-table-borders"
                 | "rjtd-fdm-vector-primitives"
@@ -280,18 +351,18 @@ fn non_body_layers(svg: &str, b: &Book) -> Result<String> {
             )
             | (b"line", "rjtd-recorded-connector" | "rjtd-success-data-test-answer-sheet-rule")
             | (b"text", "rjtd-success-data-test-answer-sheet-fdm-text")
-            | (b"rect", "rjtd-recorded-frame")
+            | (b"rect", "rjtd-recorded-frame" | "rjtd-recorded-shading")
             | (b"image", "rjtd-recorded-picture") => true,
-            (b"text", "rjtd-running-header" | "rjtd-native-running-header")
-            | (b"rect", "rjtd-recorded-header-panel") => header,
-            (b"text", "rjtd-page-number" | "rjtd-native-running-pageNumber") => !b.setup.numbers,
+            (b"text", "rjtd-running-header") | (b"rect", "rjtd-recorded-header-panel") => header,
+            (b"text", "rjtd-page-number") => !b.setup.numbers,
             _ => false,
         };
         if keep {
             if open {
                 xml.read_to_end(e.name()).map_err(|_| Problem::Page)?;
             }
-            ink.push_str(&svg[start..xml.buffer_position() as usize]);
+            ink.svg
+                .push_str(&svg[start..xml.buffer_position() as usize]);
         }
     }
     Ok(ink)
@@ -312,15 +383,55 @@ mod tests {
             <g class="rjtd-fdm-vector-primitives"><path d="M 2 4"/></g>
             <text class="rjtd-text rjtd-shanai-lan-text">earlier label</text></svg>"#;
         let mut b = Book::new("edited body");
-        let ink = non_body_layers(svg, &b).unwrap();
+        let ink = non_body_layers(svg, &b, 0, false).unwrap().svg;
         assert!(ink.contains("header") && ink.contains("23"));
         assert!(!ink.contains("earlier"));
         b.header = "new".into();
         b.setup.numbers = true;
-        let ink = non_body_layers(svg, &b).unwrap();
+        let ink = non_body_layers(svg, &b, 0, false).unwrap().svg;
         assert!(!ink.contains("<text"));
         assert_eq!(ink.matches("<path").count(), 2);
-        assert!(non_body_layers(r#"<g class="rjtd-poster"><path/>"#, &b).is_err());
+        assert!(non_body_layers(r#"<g class="rjtd-poster"><path/>"#, &b, 0, false).is_err());
+    }
+
+    #[test]
+    fn running_fields_match_the_live_page_and_do_not_restore_deleted_labels() {
+        let svg = r#"<svg>
+            <text class="rjtd-native-running-header" data-source="/Header+DocumentViewStyles">A&amp;B</text>
+            <text class="rjtd-native-running-footer" data-source="/Header+DocumentViewStyles">Even</text>
+            <text class="rjtd-native-running-pageNumber" data-source="/Header+DocumentViewStyles">- 2 -</text></svg>"#;
+        let mut b = Book::new("draft");
+        b.setup.facing = true;
+        b.setup.numbers = true;
+        b.setup.hide_first = true;
+        b.even_header = "A&B".into();
+        b.even_footer = "Even".into();
+        let ink = non_body_layers(svg, &b, 1, false).unwrap();
+        assert!(ink.header && ink.footer && ink.number);
+        assert_eq!(ink.svg.matches("<text ").count(), 3);
+        assert!(non_body_layers(svg, &b, 0, false).unwrap().svg.is_empty());
+        b.even_header.clear();
+        b.even_footer = "changed".into();
+        b.setup.numbers = false;
+        assert!(non_body_layers(svg, &b, 1, false).unwrap().svg.is_empty());
+    }
+
+    #[test]
+    fn a_printed_number_without_an_editable_profile_is_not_a_disabled_number() {
+        let svg = r#"<svg><text class="rjtd-native-running-pageNumber"
+            data-source="/Header+DocumentViewStyles">- 1 -</text></svg>"#;
+        let mut book = Book::new("body");
+        let ink = non_body_layers(svg, &book, 0, true).unwrap();
+        assert!(ink.number && ink.svg.contains("- 1 -"));
+        assert!(
+            non_body_layers(svg, &book, 0, false)
+                .unwrap()
+                .svg
+                .is_empty()
+        );
+        assert!(non_body_layers(svg, &book, 1, true).unwrap().svg.is_empty());
+        book.setup.hide_first = true;
+        assert!(non_body_layers(svg, &book, 0, true).unwrap().svg.is_empty());
     }
 
     #[test]
@@ -332,10 +443,34 @@ mod tests {
                 <line class="rjtd-success-data-test-answer-sheet-rule"/>
                 <text class="rjtd-success-data-test-answer-sheet-text">old answer</text>
             </g></svg>"##;
-        let ink = non_body_layers(svg, &Book::new("new answer")).unwrap();
+        let ink = non_body_layers(svg, &Book::new("new answer"), 0, false)
+            .unwrap()
+            .svg;
         assert!(ink.contains("linearGradient") && ink.contains("url(#rjtd-art-1-0)"));
         assert_eq!(ink.matches("<line ").count(), 2);
         assert!(!ink.contains("old answer"));
+    }
+
+    #[test]
+    fn measured_layers_keep_fill_servers_and_rotated_pictures() {
+        let svg = r##"<svg>
+            <defs><linearGradient id="fdm-1-2"/></defs>
+            <defs><radialGradient id="fdm-1-3"/></defs>
+            <defs><pattern id="run-screen-1-4"><path d="M0 0Z"/></pattern></defs>
+            <path class="rjtd-recorded-outline" fill="url(#fdm-1-2)"/>
+            <path class="rjtd-recorded-outline" fill="url(#fdm-1-3)"/>
+            <rect class="rjtd-recorded-shading" fill="url(#run-screen-1-4)"/>
+            <image class="rjtd-recorded-picture" transform="matrix(-1 0 0 -1 20 30)"/>
+            <text class="rjtd-text">stale body</text>
+        </svg>"##;
+        let ink = non_body_layers(svg, &Book::new("draft"), 0, false)
+            .unwrap()
+            .svg;
+        for id in ["fdm-1-2", "fdm-1-3", "run-screen-1-4"] {
+            assert_eq!(ink.matches(id).count(), 2);
+        }
+        assert!(ink.contains(r#"transform="matrix(-1 0 0 -1 20 30)""#));
+        assert!(!ink.contains("stale body"));
     }
 
     fn load(name: &str) -> Book {

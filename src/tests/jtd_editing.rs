@@ -247,3 +247,43 @@ fn unsupported_rich_edits_do_not_change_a_normal_document() {
     act(&mut app, Cmd::Undo);
     assert!(app.draft.text().is_empty());
 }
+
+#[test]
+#[ignore = "requires controlled OPENJTD_FIXTURES"]
+fn switching_modes_and_editing_does_not_move_the_next_native_cell() {
+    let fixtures = std::path::PathBuf::from(std::env::var_os("OPENJTD_FIXTURES").unwrap());
+    for name in ["table-1x3.jtd", "table-3x3.jtd", "table-cross-page.jtd"] {
+        let raw = std::fs::read(fixtures.join(name)).unwrap();
+        let mut app = editor();
+        let _ = app.perform(Pending::File(loaded(raw.clone()))).unwrap();
+        assert_eq!(app.mode, Mode::Original);
+        let original = app.output(Output::Svg).unwrap();
+        let point = |app: &Editor, name: &str| {
+            let at = app.draft.text().find(name).unwrap();
+            let (p, i) = app.layout.locate(at);
+            let line = &app.layout.pages[p].lines[i];
+            let xy = (line.x(at), line.center());
+            assert_eq!(app.layout.hit(p, xy.0, xy.1), at);
+            (p, xy)
+        };
+        app.set_mode(Mode::Edit).unwrap();
+        let next = point(&app, "R01C02");
+        let first = point(&app, "R01C01");
+        assert!((first.1.0 * 25.4 / 96. - 37.5).abs() < 0.12);
+        let start = app.draft.text().find("R01C01").unwrap();
+        app.draft.select(start, start + 6);
+        app.insert("X9").unwrap();
+        assert_eq!(point(&app, "X9"), first);
+        assert_eq!(point(&app, "R01C02"), next);
+        let copy = app.output(Output::SaveJtd).unwrap();
+        let (_, reopened) = DocumentFile::decode(name.to_string(), &copy).unwrap();
+        assert_eq!(&reopened, app.draft.book());
+        app.set_mode(Mode::Preview).unwrap();
+        assert_eq!(point(&app, "R01C02"), next);
+        app.set_mode(Mode::Original).unwrap();
+        assert_eq!(app.output(Output::Svg).unwrap(), original);
+        app.set_mode(Mode::Edit).unwrap();
+        act(&mut app, Cmd::Undo);
+        assert_eq!(app.output(Output::SaveJtd).unwrap(), raw);
+    }
+}

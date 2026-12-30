@@ -212,6 +212,22 @@ impl Grid {
         values.dedup_by(|a, b| (*a - *b).abs() < 0.1);
         values
     }
+    // A table at a page cut can end without a painted horizontal rule.
+    // The source side strokes still bound its last visible cell.
+    fn close_bottom(&self, y: &mut Vec<f32>) -> Option<()> {
+        let edge = self
+            .segments
+            .iter()
+            .filter(|s| !s.horizontal)
+            .map(|s| s.b)
+            .max_by(f32::total_cmp)?;
+        if edge <= *y.last()? {
+            return None;
+        }
+        y.push(edge);
+        Some(())
+    }
+
     fn paint(&self, x: &[f32], y: &[f32]) -> CellRule {
         let mut rule = CellRule {
             edges: 0,
@@ -284,6 +300,32 @@ fn slot(axis: &[f32], at: f32) -> Option<usize> {
     axis.windows(2)
         .position(|v| v[0] - 0.1 <= at && at < v[1] + 0.1)
 }
+/// Reuse the checked native rule axes with engines predating recorded cells.
+/// A missing stroke is not evidence of another equally spaced column.
+pub(crate) fn cell_bounds(svg: &str, continues: bool) -> Option<Vec<[f32; 4]>> {
+    let grid = Grid::read(svg)?;
+    let x = grid.axis(false);
+    let mut y = grid.axis(true);
+    if continues
+        && !y.is_empty()
+        && x.len() > 1
+        && grid.labels.len() == y.len().checked_mul(x.len() - 1)?
+    {
+        grid.close_bottom(&mut y)?;
+    }
+    if !(3..=21).contains(&x.len()) || !(2..=101).contains(&y.len()) {
+        return None;
+    }
+    Some(
+        y.windows(2)
+            .flat_map(|ys| {
+                x.windows(2)
+                    .map(move |xs| [xs[0], ys[0], xs[1] - xs[0], ys[1] - ys[0]])
+            })
+            .collect(),
+    )
+}
+
 fn min_height(ys: &[f32]) -> u16 {
     let mm = ((ys[1] - ys[0]) * 2540. / 96.).round();
     if (100. ..=10000.).contains(&mm) {
@@ -468,16 +510,7 @@ pub(super) fn paginated(core: &DocumentCore, b: &mut Book) -> Option<()> {
             && grid.labels.len() == y.len() * columns
             && result.len() + y.len() < rows.len();
         if split {
-            let edge = grid
-                .segments
-                .iter()
-                .filter(|s| !s.horizontal)
-                .map(|s| s.b)
-                .max_by(f32::total_cmp)?;
-            if edge <= *y.last()? {
-                return None;
-            }
-            y.push(edge);
+            grid.close_bottom(&mut y)?;
         }
         if x.len() != columns + 1
             || y.len() < 2

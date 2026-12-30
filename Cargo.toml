@@ -1,6 +1,6 @@
 [package]
 name = "nihime"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -12,9 +12,9 @@ resolver = "3"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "thread-pool", "advanced-shaping", "advanced", "image-without-codecs", "x11", "wayland"] }
-rjtd-model = { git = "https://github.com/OpenJTD/rjtd.git", rev = "07b8512ad34d3fe7c7458ad7f961a2be10f18175" }
-rjtd-core = { git = "https://github.com/OpenJTD/rjtd.git", rev = "07b8512ad34d3fe7c7458ad7f961a2be10f18175" }
-rjtd-export = { git = "https://github.com/OpenJTD/rjtd.git", rev = "07b8512ad34d3fe7c7458ad7f961a2be10f18175" }
+rjtd-model = { git = "https://github.com/OpenJTD/rjtd.git", rev = "2bbea2fb5842f60909623e25765141ea60ee9e2b" }
+rjtd-core = { git = "https://github.com/OpenJTD/rjtd.git", rev = "2bbea2fb5842f60909623e25765141ea60ee9e2b" }
+rjtd-export = { git = "https://github.com/OpenJTD/rjtd.git", rev = "2bbea2fb5842f60909623e25765141ea60ee9e2b" }
 resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
