@@ -42,7 +42,7 @@ The [official Mac instructions](https://www.atok.com/try/howto.html) describe a 
 1. **Before activation** freeze input hashes, pilot Nihime and Apple, check disk space, and record dictionary and learning settings. Confirm that comparing the intended versions and options is meaningful.
 2. **Days 1–2** after approval and terms review, select the installed ATOK Japanese input mode from the host listing. Run three cases. Verify the displayed reading, first Space, and candidate behavior manually. Stop on auto-commit, stale context, focus loss or differences in key bindings.
 3. **Days 3–5** finish the common suite. Check paired coverage and failures. Measure a short slice of Anthy to estimate wall time. If allowed and useful, increase the cumulative limit in batches. Use a dedicated session, since macOS requires focus.
-4. **Days 6–21** keep a fixed baseline and test Nihime changes with new labels. Record any dictionary or OS changes. Test learning or correction cost separately with consent. The host discards composition and cannot measure deliberate learning.
+4. **Days 6–21** keep a fixed baseline and test Nihime changes with new labels. Record any dictionary or OS changes. Test learning or correction cost separately with consent. The standard trial adapter discards composition. The separate confirmation runner below supports Apple only.
 5. **Days 22–30** validate against a reserved set, repeat a control slice if settings drifted, then archive permitted numerical summaries and version information before expiry.
 
 For an installed and authorized product, substitute the exact input mode ID reported by the host. The source name must include the product name. These adapters share a native host and have not been verified with ATOK or Google.
@@ -72,3 +72,51 @@ The runner verifies each edition's SHA-256, resets temporary profiles between bo
 ## Continuous writing
 
 Use the same pinned HTML and prepared models as the manuscript replay. Run `cargo build --offline --locked -p nihime-ime --example manuscript` and `python3 -B tools/ime-bench/writing.py`. This reads the existing SKK dictionary and four texts locally. The output at `target/ime-bench/writing.jsonl` contains only positions, source flags, target ranks and ranking times. [Evaluation protocol](../../docs/ime/writing.md).
+
+## Apple and Nihime on continuous manuscript input
+
+[Paired results](../../docs/ime/paired-writing.md) use the same first 4,000 characters of each of the four pinned books as the continuous replay. Prepare the models and editions above, build the host and adapters, then check the fixed input fingerprint. The new commands target Apple Japanese Romaji Typing and Nihime only.
+
+```sh
+bash tools/ime-bench/build.sh
+python3 -B tools/ime-bench/test_paired_writing.py
+python3 -B tools/ime-bench/paired_writing.py inventory
+python3 -B tools/ime-bench/paired_writing.py nihime --label study
+python3 -B tools/ime-bench/paired_writing.py apple-probe --label study --limit 5
+python3 -B tools/ime-bench/paired_writing.py apple-probe --label study --limit 1250
+```
+
+The Apple window needs focus. The probe checks the marked replacement after one Space, sends Escape and verifies that the original prefix is intact. A change of input source or focus interrupts replay. The host attempts to restore the previous input source on exit. Check the restoration message and menu bar before continuing. Keep the same binary, OS, typing settings and label between batches. A new label starts a new log and leaves existing system learning intact.
+
+**Actual Return presses can change the current Mac's Japanese input history.** Only run the next commands with the account owner's permission. Use a dedicated test account if that history needs to stay untouched. The confirmation pass requires a completed probe log. It tries at most ten Space positions, then uses Return only when the marked text matches the target. The runner journals each matching selection before it permits Return. If the first Return closes the candidate panel and the same target remains marked, the host checks it again and can press Return once more. The host verifies the final text and the end of composition. Unmatched positions are cancelled. The next prefix always follows the published text.
+
+```sh
+python3 -B tools/ime-bench/paired_writing.py apple-confirm --commit-correct --label study --limit 5
+python3 -B tools/ime-bench/paired_writing.py apple-confirm --commit-correct --label study --limit 1250
+python3 -B tools/ime-bench/paired_writing_report.py --label study
+```
+
+The Apple limit is cumulative. Resume an interrupted batch with the same command. A `.pending` marker means a Return was authorized. If its result was durably recorded the runner reconciles the marker. An unresolved marker stops the run to avoid repeating an uncertain selection. Preserve that log for inspection. The default requires the same host binary in both passes. If a change solely to Return handling is necessary, verify that the scoring paths agree, then supply the exact archived probe executable with `--probe-host PATH` on the confirmation pass. Both executable hashes are recorded. The report rejects missing events, unprocessed receipts and mismatched fingerprints.
+
+Nihime replays the full set in a fresh temporary directory. Personal profiles follow the four books in order, while document dictionaries reset between books and round-trip at the midpoint. The report checks the identities and order of all 1,250 events. Logs under `target/ime-bench/continuous-<label>-*.jsonl` contain identifiers, hashes, positions and numeric outcomes without manuscript or candidate strings. The two Apple passes measure session changes. They cannot isolate the internal state of the system IME. To recalculate this study from the existing local records without opening an input window, run `python3 -B tools/ime-bench/paired_writing_report.py --label mac27`.
+
+## Compare a revised Nihime build with archived Apple runs
+
+The [continuous writing comparison](../../docs/ime/paired-writing.md) uses the original `mac27` logs. To repeat the comparison locally, keep the original three JSONL files and the pinned inputs and model resources in place. Give the new Nihime run its own label.
+
+```sh
+cargo build --locked --offline -p nihime-ime --example manuscript
+python3 -B tools/ime-bench/paired_writing.py nihime --label revision
+python3 -B tools/ime-bench/paired_writing_report.py --label mac27 --compare-nihime revision
+```
+
+These commands never start a system IME. The comparison checks the OS and input manifests, the recorded model and helper hashes, each event and every candidate rank in the four controls without document confirmations. The previous run defines the comparison groups, including the first recurrence after a correction.
+
+The separate Nihime checks use two additional sets of four pinned texts from `manuscript.py`. With those editions available under `target/ime-bench/aozora`, choose unused output paths to preserve the earlier measurements.
+
+```sh
+python3 -B tools/ime-bench/writing.py --unseen --output target/ime-bench/writing-unseen-revision.jsonl
+python3 -B tools/ime-bench/writing.py --fresh --output target/ime-bench/writing-fresh-revision.jsonl
+```
+
+For these sets, pair each row with the original `writing-unseen.jsonl` or `writing-fresh.jsonl` by book, position and annotation flag. The first value of each mode is the rank. Count a gain when only the revised rank equals one, and a loss when only the old rank equals one. Ignore timing values for this comparison.

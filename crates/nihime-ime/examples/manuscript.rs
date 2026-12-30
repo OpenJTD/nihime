@@ -19,9 +19,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir(&scratch)?;
     let mut modes = Vec::new();
     let mut annotations = Vec::new();
-    let writing = std::env::args().nth(2).as_deref() == Some("--writing");
+    let mode = std::env::args().nth(2);
+    let paired = mode.as_deref() == Some("--paired");
+    let writing = paired || mode.as_deref() == Some("--writing");
+    // The paired runner supplies one temporary profile directory for the run
+    // and a separate, new scratch directory for each book.
+    let profiles = if paired {
+        PathBuf::from(
+            std::env::args_os()
+                .nth(3)
+                .ok_or("missing profiles directory")?,
+        )
+    } else {
+        scratch.clone()
+    };
     let mut reopened = false;
-    let names: &[&str] = if writing {
+    let names: &[&str] = if paired {
+        &[
+            "base",
+            "document",
+            "confirmed",
+            "both",
+            "personal_confirmed",
+            "ruby",
+            "merged",
+            "full",
+        ]
+    } else if writing {
         &["base", "document", "confirmed", "ruby", "merged"]
     } else {
         &[
@@ -41,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             name,
             "user" | "both" | "combined" | "personal_confirmed" | "full"
         ) {
-            Profile::open(scratch.join(format!("{name}.json")))?
+            Profile::open(profiles.join(format!("{name}.json")))?
         } else {
             Profile::default()
         };
@@ -64,7 +88,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if writing && !reopened && prefix.chars().count() >= 2000 {
             for (name, _, _, history) in &mut modes {
-                if matches!(*name, "confirmed" | "merged") {
+                if matches!(
+                    *name,
+                    "confirmed" | "personal_confirmed" | "merged" | "full"
+                ) {
                     let path = scratch.join(format!("{name}.json"));
                     let bytes = history.encode(name, &prefix)?;
                     std::fs::write(&path, &bytes)?;
@@ -141,6 +168,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let micros = start.elapsed().as_micros();
             let rank = s.candidates.iter().position(|w| w == &gold).map(|i| i + 1);
+            // Apply the same search budget to both scoring and subsequent feedback.
+            let rank = rank.filter(|i| !paired || *i <= 10);
             result.insert((*name).into(), serde_json::json!([rank, micros]));
             // Score before feedback. Never invent a conversion if the target was absent.
             if let Some(i) = rank {
@@ -154,9 +183,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if matches!(
                     *name,
                     "confirmed" | "personal_confirmed" | "merged" | "full"
-                ) && let Some((y, w)) = s.confirmed_pair(i == 1)
-                {
-                    history.record(prefix.len(), &y, &w);
+                ) {
+                    if let Some((y, w)) = s.confirmed_pair(i == 1) {
+                        history.record(prefix.len(), &y, &w);
+                    } else if paired {
+                        return Err("missing confirmed reading".into());
+                    }
                 }
             }
         }

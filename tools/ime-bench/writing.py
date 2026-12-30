@@ -106,6 +106,8 @@ def writing_log(length, *, unseen=False, fresh=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path,
+                        help="new result path, keeping existing reference logs intact")
     size = parser.add_mutually_exclusive_group()
     size.add_argument("--extended", action="store_true",
                       help="replay 8,000 characters per book into writing-8000.jsonl")
@@ -124,7 +126,9 @@ if __name__ == "__main__":
     length = LENGTH * (3 if args.validation else 2 if extended else 1)
     if args.fresh_long:
         length = 4 * LENGTH
-    destination = writing_log(length, unseen=args.unseen, fresh=fresh)
+    destination = args.output or writing_log(length, unseen=args.unseen, fresh=fresh)
+    if args.output is not None and (destination.exists() or destination.is_symlink()):
+        parser.error("choose a new output path")
     known=reverse_skk()
     rows=[]
     with TemporaryDirectory(prefix="nihime-writing-") as tmp:

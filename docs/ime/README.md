@@ -2,7 +2,7 @@
 
 [Run the Apple Silicon desktop preview](prototype.md)
 
-[Paired Nihime and Apple results](paired-2026-12-29.md) · [Benchmark runner](../../tools/ime-bench/README.md)
+[Paired Nihime and Apple results](paired-2026-12-29.md) · [Continuous writing and correction learning](paired-writing.md) · [Benchmark runner](../../tools/ime-bench/README.md)
 
 **Recommendation** — Keep a Rust conversion crate in the Nihime workspace. Show Akaza immediately. For an ambiguous word, asynchronously score same-reading alternatives with nearby document text. For longer phrases, offer a separately generated zenz candidate. Keep the original result accessible. The length-dependent policy is a proposal. The measurements below test its components separately.
 
